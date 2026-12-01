@@ -768,3 +768,12 @@ select.cfg-in { width: auto; }
 .mi-row.bad b { color: var(--red); }
 .mi-warn { color: var(--amber); margin-top: 4px; line-height: 1.5; }
 #su-model-info .mi { margin-top: 4px; }
+.mi-fix { border: 1px solid var(--line); border-top: 0; padding: 8px 12px; display: grid; gap: 6px; font-size: 12px; color: var(--amber); }
+.mi-fix .btn { justify-self: start; }
+.mi-change { color: var(--text, #cfe9f5); overflow-wrap: anywhere; }
+.mi-change code { color: var(--cyan); }
+.mi-pick { max-width: 100%; }
+.quit-msg { position: fixed; inset: 0; z-index: 1000; background: var(--bg2); display: grid; place-content: center;
+  text-align: center; gap: 10px; padding: 16px; }
+.quit-msg h2 { letter-spacing: .3em; color: var(--cyan); font-weight: 500; }
+.quit-msg p { color: var(--dim); }

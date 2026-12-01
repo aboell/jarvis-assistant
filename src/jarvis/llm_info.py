@@ -101,6 +101,57 @@ def _lmstudio(m: dict, out: dict) -> None:
     out["loaded"] = {"context": m.get("loaded_context_length")} if loaded else None
 
 
+LOCAL_SERVERS = {"Ollama on this PC": "http://localhost:11434/v1", "LM Studio on this PC": "http://localhost:1234/v1"}
+WANT_CONTEXT = 16384
+
+
+def _norm(url: str) -> str:
+    return url.replace("//localhost:", "//127.0.0.1:").rstrip("/")
+
+
+def _models_at(url: str) -> list[str]:
+    try:
+        d = _get(_norm(url) + "/models", 2)
+        return [m.get("id") for m in (d or {}).get("data", []) if m.get("id")]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def suggest(described: list[dict], llm: dict) -> None:
+    """Add "suggest" to each backend described: setting changes that match what the servers report.
+    Each is {key, value | choices, reason} or {action: "grow", ...}; the HUD asks before applying any."""
+    has_fallback = any(d.get("role") == "fallback" for d in described)
+    for d in described:
+        out, prefix = [], "llm." if d.get("role") == "primary" else "llm.fallback."
+        url, model = d.get("url", ""), d.get("model", "")
+        if d.get("found") is False or d.get("error"):
+            for name, local in LOCAL_SERVERS.items():
+                if _norm(local) != _norm(url) and model in _models_at(local):
+                    out.append({"key": prefix + "base_url", "value": local,
+                                "reason": f"{model} is on {name} ({local}); this address reaches "
+                                          f"{d.get('server') or 'a different server'}."})
+            if not out:
+                here = _models_at(url)
+                if here:
+                    base = model.split(":")[0]
+                    best = next((m for m in here if m.split(":")[0] == base), here[0])
+                    out.append({"key": prefix + "model", "value": best, "choices": here,
+                                "reason": f"{model} isn't on this server. Pick one it has."})
+        server = d.get("server") or ""
+        loaded = (d.get("loaded") or {}).get("context")
+        if (d.get("role") == "primary" and has_fallback and server.startswith("Ollama") and loaded
+                and int(llm.get("ollama_context") or 0) != int(loaded)):
+            out.append({"key": "llm.ollama_context", "value": int(loaded),
+                        "reason": f"The server has {model} loaded with {loaded:,} tokens; ollama_context should match "
+                                  "so Jarvis can tell when another job changed it."})
+        ctx = loaded or d.get("set_context")
+        if server.startswith("Ollama") and d.get("found") and ctx and ctx < WANT_CONTEXT:
+            out.append({"action": "grow", "key": prefix + "model", "url": url, "model": model,
+                        "reason": f"{model} has {ctx:,} tokens of context; Jarvis works best with 16k. Make a 16k copy "
+                                  "on that Ollama server (shares the model's files) and use it?"})
+        d["suggest"] = out
+
+
 def _advise(out: dict) -> None:
     a = out["advice"]
     if out.get("found") is False:

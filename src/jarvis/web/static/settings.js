@@ -10,7 +10,7 @@
   const saveBtn = $("cfg-save"), discardBtn = $("cfg-discard"), rawBtn = $("cfg-raw-btn"), restartBtn = $("cfg-restart");
 
   let snap = null, work = null, orig = "", schema = new Map(), current = null, rawMode = false, rawText = "";
-  let loaded = false, modelsHtml = "";
+  let loaded = false, modelsData = null;
 
   const clone = (x) => JSON.parse(JSON.stringify(x));
   const isObj = (v) => v && typeof v === "object" && !Array.isArray(v);
@@ -240,20 +240,20 @@
       if (!arr.length) { const parent = getAt(sec.parts.slice(0, -1)); delete parent[sec.parts[sec.parts.length - 1]]; }
       changed();
     });
-    const models = body.querySelector("[data-models]"), modelsOut = $("cfg-models-out");
-    if (modelsOut && modelsHtml) modelsOut.innerHTML = modelsHtml;           // keep the last check across redraws
-    if (models) models.onclick = async () => {
-      models.disabled = true; modelsOut.innerHTML = `<div class="cfg-help">Asking…</div>`;
-      try {
-        const list = await J.api("/api/llm/models");
-        const role = { primary: "MAIN", fallback: "FALLBACK" };
-        modelsHtml = list.length ? list.map((d) => J.modelInfoHtml(d, `${role[d.role] || d.role} · ${d.label || ""}`)).join("")
-          : `<div class="cfg-help">No AI server is configured yet.</div>`;
-      } catch (e) {
-        modelsHtml = `<div class="mi-warn">Couldn't ask: ${esc(e.message || e)}</div>`;
-      }
-      modelsOut.innerHTML = modelsHtml; models.disabled = false;
-    };
+    const models = body.querySelector("[data-models]");
+    if (models) {
+      showModels();                                   // keep the last check across redraws
+      models.onclick = async () => {
+        models.disabled = true; $("cfg-models-out").innerHTML = `<div class="cfg-help">Asking…</div>`;
+        try {
+          modelsData = await J.api("/api/llm/models");
+        } catch (e) {
+          modelsData = { error: e.message || String(e) };
+        }
+        models.disabled = false;
+        showModels();
+      };
+    }
     const addItem = body.querySelector("[data-additem]");
     if (addItem) addItem.onclick = () => { getAt(sec.parts).push(blank(sec)); changed(); };
     const rmSec = body.querySelector("[data-rmsec]");
@@ -262,6 +262,52 @@
       const parent = getAt(sec.parts.slice(0, -1)); delete parent[sec.parts[sec.parts.length - 1]];
       changed();
     };
+  }
+
+  // ---------------------------------------------------------------- CHECK AI MODELS: details + suggested fixes
+  const ROLE = { primary: "MAIN", fallback: "FALLBACK" };
+  const valueAt = (key) => { const p = key.split("."); const c = getAt(p.slice(0, -1)); return c ? c[p[p.length - 1]] : undefined; };
+  function setValue(key, value) {
+    const p = key.split(".");
+    ensureAt(p.slice(0, -1))[p[p.length - 1]] = value;
+  }
+  function showModels() {
+    const out = $("cfg-models-out");
+    if (!out || modelsData === null) return;
+    if (modelsData.error) { out.innerHTML = `<div class="mi-warn">Couldn't ask: ${esc(modelsData.error)}</div>`; return; }
+    if (!modelsData.length) { out.innerHTML = `<div class="cfg-help">No AI server is configured yet.</div>`; return; }
+    out.innerHTML = modelsData.map((d, i) => `<div>${J.modelInfoHtml(d, `${ROLE[d.role] || d.role} · ${d.label || ""}`)}
+      ${(d.suggest || []).map((s, j) => {
+        const now = valueAt(s.key);
+        const done = !s.action && now === s.value;
+        const pick = s.choices ? `<select class="cfg-in mi-pick" data-pick="${i}.${j}">${s.choices.map((c) =>
+          `<option ${c === s.value ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>` : "";
+        return `<div class="mi-fix"><div>${esc(s.reason)}</div>
+          ${s.action ? "" : `<div class="mi-change"><code>${esc(s.key)}</code>: ${esc(JSON.stringify(now ?? ""))} → ${pick || `<b>${esc(JSON.stringify(s.value))}</b>`}</div>`}
+          <button class="btn" data-apply="${i}.${j}" ${done ? "disabled" : ""}>${done ? "APPLIED" : s.action === "grow" ? "MAKE 16K COPY" : "APPLY"}</button></div>`;
+      }).join("")}</div>`).join("");
+    out.querySelectorAll("[data-apply]").forEach((b) => b.onclick = () => applyFix(b));
+  }
+  async function applyFix(btn) {
+    const [i, j] = btn.dataset.apply.split(".").map(Number);
+    const s = modelsData[i].suggest[j];
+    if (s.action === "grow") {
+      if (!confirm(`Create a 16k-context copy of ${s.model} on that Ollama server and switch ${s.key} to it?`)) return;
+      btn.disabled = true; btn.textContent = "MAKING…";
+      let r;
+      try { r = await J.api("/api/llm/grow", { url: s.url, model: s.model }); } catch (e) { r = { error: e.message }; }
+      if (r.error) { flash(r.error, "bad"); btn.disabled = false; btn.textContent = "MAKE 16K COPY"; return; }
+      setValue(s.key, r.model);
+      s.action = null; s.value = r.model;
+    } else {
+      const sel = $("cfg-models-out").querySelector(`[data-pick="${i}.${j}"]`);
+      const value = sel ? sel.value : s.value;
+      if (!confirm(`Change ${s.key}\nfrom ${JSON.stringify(valueAt(s.key) ?? "")}\nto   ${JSON.stringify(value)}?`)) return;
+      setValue(s.key, value);
+      s.value = value;
+    }
+    changed();
+    flash("Changed in the form. SAVE, then RESTART JARVIS to use it.");
   }
 
   // ---------------------------------------------------------------- state
@@ -341,9 +387,22 @@
   rawBtn.onclick = toggleRaw;
   restartBtn.onclick = async () => {
     if (isDirty() && !confirm("You have unsaved changes. Restart anyway (they'll be lost)?")) return;
-    if (!confirm("Restart Jarvis now? He'll be back in about half a minute, and this page reloads by itself.")) return;
+    if (!confirm(`Restart ${J.name || "Jarvis"} now? It'll be back in about half a minute, and this page reloads by itself.`)) return;
     try { await J.api("/api/restart", {}); flash("RESTARTING… this page reloads when Jarvis is back.", "good"); }
     catch (e) { flash(`Couldn't restart (${e.message}).`, "bad"); }
+  };
+  $("cfg-quit").onclick = async () => {
+    const name = J.name || "Jarvis";
+    if (isDirty() && !confirm("You have unsaved changes. Quit anyway (they'll be lost)?")) return;
+    if (!confirm(`Quit ${name}? Voice, announcements and this HUD stop until you start it again (Start-Jarvis.cmd).`)) return;
+    try { await J.api("/api/quit", {}); } catch (e) { flash(`Couldn't quit (${e.message}).`, "bad"); return; }
+    loaded = false;                                  // no "unsaved changes" prompt on the way out
+    const veil = document.createElement("div");      // over the page, so the HUD's own timers keep their elements
+    veil.className = "quit-msg";
+    veil.innerHTML = `<h2>${esc(name.toUpperCase())} HAS SHUT DOWN</h2>
+      <p>You can close this window. Start ${esc(name)} again with Start-Jarvis.cmd; this page reloads by itself when it's back.</p>`;
+    document.body.appendChild(veil);
+    setTimeout(() => window.close(), 1500);          // works for the app window Jarvis opened; harmless otherwise
   };
   window.addEventListener("beforeunload", (e) => { if (loaded && isDirty()) { e.preventDefault(); e.returnValue = ""; } });
   window.addEventListener("jarvis:view", (e) => { if (e.detail === "settings" && !loaded) load(); });

@@ -153,6 +153,8 @@ class WebServer:
             web.post("/api/setup", self.setup_post),
             web.post("/api/setup/model-info", self.setup_model_info),
             web.get("/api/llm/models", self.llm_models),
+            web.post("/api/llm/grow", self.llm_grow),
+            web.post("/api/quit", self.quit_post),
             web.static("/static", STATIC),
         ])
         self._runner = web.AppRunner(app, access_log=None)
@@ -328,10 +330,44 @@ class WebServer:
             out = []
             for name, url, model in backends:
                 d = llm_info.describe(url, model)
-                d.update(role=name, label=backend_label(url, self.cfg.llm.tunnel if name == "primary" else None))
+                d.update(role=name, url=url, label=backend_label(url, self.cfg.llm.tunnel if name == "primary" else None))
                 out.append(d)
+            llm_info.suggest(out, {"ollama_context": self.cfg.llm.ollama_context})
             return out
         return web.json_response(await asyncio.to_thread(run))
+
+    async def llm_grow(self, request):
+        """SETTINGS: make a 16k-context copy of an Ollama model (the user confirmed it in the page)."""
+        from .. import setup_wizard
+
+        if not self._origin_ok(request):
+            return web.json_response({"error": "forbidden"}, status=403)
+        body = await request.json()
+        try:
+            new = await asyncio.to_thread(setup_wizard.ollama_with_context, str(body.get("url", "")),
+                                          str(body.get("model", "")), setup_wizard.WANT_CONTEXT)
+        except Exception as e:  # noqa: BLE001
+            return web.json_response({"error": f"Couldn't make the copy: {e}"[:300]})
+        return web.json_response({"model": new})
+
+    async def quit_post(self, request):
+        """QUIT: stop Jarvis completely (the page confirmed it). Exit handlers run first, so an SSH
+        tunnel Jarvis opened is closed too."""
+        if not self._origin_ok(request):
+            return web.json_response({"error": "forbidden"}, status=403)
+        import atexit
+        import os
+
+        log.warning("quit from the HUD")
+        self.hub.publish({"type": "notice", "text": f"{self.cfg.assistant.name} is shutting down."})
+
+        def bye():
+            try:
+                atexit._run_exitfuncs()
+            finally:
+                os._exit(0)
+        threading.Timer(0.8, bye).start()
+        return web.json_response({"ok": True})
 
     async def setup_post(self, request):
         from .. import restart, setup_wizard
