@@ -35,11 +35,15 @@ def whisper_model(name: str) -> str:
     folder = WHISPER_DIR / name.replace("/", "--")
     if (folder / "model.bin").exists():
         return str(folder)
+    import warnings
+
     from faster_whisper.utils import download_model
 
     log.warning("downloading the speech-to-text model %r (first run only)", name)
     folder.mkdir(parents=True, exist_ok=True)
-    return download_model(name, output_dir=str(folder))
+    with warnings.catch_warnings():         # faster-whisper passes an argument huggingface_hub has deprecated
+        warnings.simplefilter("ignore", UserWarning)
+        return download_model(name, output_dir=str(folder))
 
 
 def piper_voice(voice: str) -> Path:
@@ -68,6 +72,24 @@ def kokoro_files() -> tuple[Path, Path]:
             log.warning("downloading the Kokoro voice file %s (first run only)", name)
             _fetch(KOKORO_URL + name, path)
     return KOKORO_DIR / KOKORO_FILES[0], KOKORO_DIR / KOKORO_FILES[1]
+
+
+def wakeword_models(name: str | None = None) -> None:
+    """openWakeWord's shared models (speech detection, audio features) and, with a name, that wake word.
+    They live inside the openwakeword package and are downloaded the first time."""
+    import openwakeword
+    import openwakeword.utils as owu
+
+    swap = lambda p: p.replace(".tflite", ".onnx")  # noqa: E731
+    need = [swap(m["model_path"]) for m in openwakeword.FEATURE_MODELS.values()]
+    need += [m["model_path"] for m in openwakeword.VAD_MODELS.values()]
+    if name and name in openwakeword.MODELS:
+        need.append(swap(openwakeword.MODELS[name]["model_path"]))
+    if all(os.path.exists(p) for p in need):
+        return
+    log.warning("downloading the wake word and speech detection models (first run only)")
+    # a name that matches no official model only fetches the shared models (an empty list would fetch them all)
+    owu.download_models([name if name and name in openwakeword.MODELS else "-shared-only-"])
 
 
 def _fetch(url: str, path: Path) -> None:

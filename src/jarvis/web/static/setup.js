@@ -156,15 +156,25 @@
     const test = $("su-test");
     if (test) test.onclick = async () => {
       $("su-ai-result").textContent = `Asking ${A.model}… (the first answer can take a while while it loads)`;
-      const r = await post("/api/setup/probe", { url: A.url, model: A.model });
+      const r = await post("/api/setup/probe", { url: A.url, model: A.model }, 90);   // loading a model can take a while
       tested = r.ok ? `It answered in ${r.seconds} s ("${r.reply}"). Good to go.` : (r.error || "No answer.");
       $("su-ai-result").textContent = tested;
     };
   }
 
-  async function post(path, body) {
-    const r = await fetch(path, { method: "POST", headers: { "X-Jarvis-Token": J.token, "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    return r.json();
+  // Never leaves the window waiting forever: a timeout, a dropped connection or a non-JSON reply
+  // comes back as {error} so the step shows what went wrong.
+  async function post(path, body, seconds = 30) {
+    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), seconds * 1000);
+    try {
+      const r = await fetch(path, { method: "POST", signal: ctl.signal, body: JSON.stringify(body),
+        headers: { "X-Jarvis-Token": J.token, "Content-Type": "application/json" } });
+      const text = await r.text();
+      try { return JSON.parse(text); } catch { return { error: `Jarvis answered ${r.status}: ${text.slice(0, 120) || "(empty)"}` }; }
+    } catch (e) {
+      return { error: e.name === "AbortError" ? `No answer after ${seconds} s. See the Jarvis window or jarvis.log.`
+        : `Couldn't reach Jarvis (${e.message}). Is it still running?` };
+    } finally { clearTimeout(timer); }
   }
 
   next.onclick = async () => {

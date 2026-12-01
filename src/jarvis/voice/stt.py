@@ -83,6 +83,9 @@ class Listener:
                  max_seconds: float = 20.0, start_timeout: float = 6.0, vad_threshold: float = 0.5):
         from openwakeword.vad import VAD
 
+        from .models import wakeword_models
+
+        wakeword_models()                    # Silero VAD ships separately: downloaded the first time
         self.mic = mic
         self.vad = VAD()
         self.silence_frames = int(silence_seconds * SAMPLE_RATE / BLOCK)
@@ -124,13 +127,11 @@ class Listener:
 class WakeWord:
     def __init__(self, model_name: str = "hey_jarvis", threshold: float = 0.5):
         import openwakeword.model as oww
-        import openwakeword.utils as owu
 
-        try:
-            self.model = oww.Model(wakeword_models=[model_name], inference_framework="onnx")
-        except Exception:
-            owu.download_models([model_name])
-            self.model = oww.Model(wakeword_models=[model_name], inference_framework="onnx")
+        from .models import wakeword_models
+
+        wakeword_models(model_name)          # downloaded the first time
+        self.model = oww.Model(wakeword_models=[model_name], inference_framework="onnx")
         self.name = model_name
         self.threshold = threshold
 

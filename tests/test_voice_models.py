@@ -51,6 +51,26 @@ def test_piper_downloads_once(dirs, monkeypatch):
     assert calls == ["en_GB-alan-medium"]
 
 
+def test_wakeword_models_fetch_vad_before_first_use(tmp_path, monkeypatch):
+    calls = []
+    p = lambda n: str(tmp_path / n)  # noqa: E731
+    fake_module(monkeypatch, "openwakeword",
+                FEATURE_MODELS={"mel": {"model_path": p("mel.tflite")}},
+                VAD_MODELS={"silero_vad": {"model_path": p("silero_vad.onnx")}},
+                MODELS={"hey_jarvis": {"model_path": p("hey_jarvis_v0.1.tflite")}})
+
+    def download_models(names):
+        calls.append(names)
+        for n in ("mel.onnx", "silero_vad.onnx", "hey_jarvis_v0.1.onnx"):
+            (tmp_path / n).write_bytes(b"x")
+
+    fake_module(monkeypatch, "openwakeword.utils", download_models=download_models)
+    models.wakeword_models()                       # the listener: shared models only, never "all models"
+    assert calls == [["-shared-only-"]]
+    models.wakeword_models("hey_jarvis")           # all present now: no download
+    assert calls == [["-shared-only-"]]
+
+
 def test_kokoro_downloads_missing_files_only(dirs, monkeypatch):
     got = []
 

@@ -144,7 +144,22 @@ def run_web(cfg, voice: bool = True, wake: bool = True, overlay: bool = False,
 
     threading.Thread(target=wire_when_ready, daemon=True).start()
     try:
-        vloop.run_voice(cfg, wake=wake, overlay=overlay, ctl=ctl, hub=hub, stop=stop)
+        try:
+            vloop.run_voice(cfg, wake=wake, overlay=overlay, ctl=ctl, hub=hub, stop=stop)
+        except (KeyboardInterrupt, SystemExit):
+            raise
+        except Exception as e:
+            # Voice couldn't start (a model, the microphone, ...): keep the HUD working, typing only,
+            # so SETTINGS and SETUP stay reachable and the problem can be fixed from there.
+            log.exception("voice failed; continuing in text mode")
+            console.print(f"[red]Voice stopped: {type(e).__name__}: {e}[/]\n[yellow]The HUD keeps working, typing only.[/]")
+            ctl.voice_enabled = False
+            ctl.mic_enabled.clear()
+            ctl.speak_replies = False
+            hub.publish({"type": "notice", "text": f"Voice couldn't start ({type(e).__name__}: {str(e)[:160]}). "
+                                                   "Typing still works; see jarvis.log, then restart."})
+            ctl.update({})
+            _text_session(cfg, ctl, hub, server, stop)
     except KeyboardInterrupt:
         pass
     finally:

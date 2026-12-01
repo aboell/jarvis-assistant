@@ -281,9 +281,17 @@ class WebServer:
     async def setup_probe(self, request):
         from .. import setup_wizard
 
-        body = await request.json()
-        return web.json_response(await asyncio.to_thread(setup_wizard.probe, str(body.get("url", "")),
-                                                         str(body.get("model", ""))))
+        try:
+            body = await request.json()
+            url, model = str(body.get("url", "")), str(body.get("model", ""))
+            out = await asyncio.to_thread(setup_wizard.probe, url, model)
+        except Exception as e:  # noqa: BLE001
+            log.exception("setup probe failed")
+            out = {"error": f"The check failed ({type(e).__name__}: {e})."}
+            url = model = "?"
+        log.warning("setup probe %s %s -> %s", url, model or "(models)",
+                    out.get("error") or f"{len(out.get('models', []))} models" + (", answered" if out.get("ok") else ""))
+        return web.json_response(out)
 
     async def setup_post(self, request):
         from .. import restart, setup_wizard
