@@ -1,0 +1,637 @@
+# Jarvis
+
+A JARVIS-style voice assistant for Windows, with a web HUD, where **the AI runs on hardware you own**:
+
+| Part | Engine | Runs on |
+|---|---|---|
+| Brain (language model, tool calling) | Any OpenAI-compatible local server: **LM Studio** or **Ollama** on this PC, a model server elsewhere on your network, or one reached over SSH. Optionally **Claude** through your own Claude subscription | Your GPU / CPU |
+| Speech-to-text | **faster-whisper** | CPU |
+| Text-to-speech | **Piper** or **Kokoro** | CPU |
+| Wake word ("hey jarvis") | **openWakeWord** | CPU |
+| Memory search (embeddings) | an embedding model on the same local server | GPU / CPU |
+
+Ordinary internet *data* services are used where useful (Open-Meteo weather, Wikipedia, news feeds,
+Microsoft Graph for calendar and mail), but no cloud AI unless you opt in to Claude. `llm.base_url` is checked
+at startup and Jarvis refuses to run against a public-internet AI endpoint.
+
+Windows only: several features (Phone Link texts, SyncBack, media keys, Edge profiles) are Windows features.
+
+## Install
+
+1. Install [uv](https://docs.astral.sh/uv/) and a local model server: [LM Studio](https://lmstudio.ai) (start
+   its server: `lms server start`) or [Ollama](https://ollama.com). Load a model that supports tool calling,
+   and an embedding model for memory search (e.g. `nomic-embed-text`).
+2. In this folder: `uv sync`.
+3. Run `Start-Jarvis.cmd`. The HUD opens in your browser and, the first time, asks a few questions
+   (**SETUP**): your name, which AI to use (it finds and tests the server), microphone and speaker, and
+   whether to show your text messages. The answers go into `config.toml`; everything else is in the
+   **SETTINGS** tab, each setting with a note on what it does.
+
+Every integration (calendar, email, home devices, media servers) stays off until its section is filled in.
+
+## Run
+
+`Start-Jarvis.cmd` starts voice, the "hey jarvis" wake word and the HUD. With `[llm.tunnel]`, Jarvis opens
+an SSH port-forward to a model server that only listens on its own localhost
+(`ssh -N -L 127.0.0.1:<local_port>:127.0.0.1:<remote_port> <ssh_host>`) and restarts it if it drops. With
+`[llm.fallback]`, a second server (for example LM Studio on this PC) answers when the main one is unreachable
+or busy, and the main one is retried after a while.
+
+**Optional Claude tier (your subscription).** `[llm.claude]` adds Claude as an
+opt-in cloud tier: pick **CLAUDE** in the HUD, or let **AUTO** use it only when
+the local models fail. Jarvis runs the official Claude Code CLI
+(`claude -p`) signed in with your claude.ai account. That counts against your
+plan's usage limits; there is no API key and no per-token billing, and Jarvis
+strips `ANTHROPIC_API_KEY`/`ANTHROPIC_AUTH_TOKEN` from Claude Code's environment so it
+can't fall back to API billing. Claude Code runs with all its built-in tools
+off (`--tools ""`) and only Jarvis's tools, which reach it through an MCP
+server inside Jarvis (127.0.0.1, random port, bearer token), so they run here with the
+usual confirmations.
+
+Speed: with `persistent = true` (default) Jarvis keeps **one warm Claude Code
+process** for the whole session instead of starting the CLI per question
+(~2 s each). Measured: plain questions start answering in ~0.4-0.5 s, tool
+questions say a short "Let me check" within ~0.4-1.7 s and finish in ~3.5 s.
+Turns answered by local models are recapped to Claude on its next turn, and the
+session restarts on crash, date change, `/reset`, or after `max_session_turns`.
+`prefer = "claude"` (or the HUD's **Claude first (speed)** switch) makes AUTO
+ask Claude first with the local models as backup; `"local"` (default) keeps
+Claude as the last resort. Speed-first uses your plan's usage on every question.
+
+**Claude model and fast mode.** The HUD's CLAUDE MODEL picker switches between
+Haiku, Sonnet (default) and Opus (Opus 5.5); the warm session restarts with the
+new model and catches up on the conversation. **Fast mode** (Opus only,
+`fast = true` or the HUD switch, which asks for confirmation) passes
+`--settings '{"fastMode": true}'` to Claude Code: same model, up to 2.5x faster
+output. On a subscription, fast mode is **paid from usage credits, not your
+plan's limits** ($8 / $40 per million input/output tokens for Opus 5.5) and
+needs usage credits turned on at claude.ai > Settings > Usage; without credits
+Claude Code refuses it or drops back to standard speed. The HUD shows an
+estimate of credits spent. Fast mode speeds up *output*, so it helps most on
+longer answers; short voice replies gain little. Try it with
+`scripts\claude_fast_test.py --fast` (spends a cent or so of credits).
+Note: Anthropic doesn't allow third-party *products* to offer claude.ai login;
+this is your own script running your own signed-in CLI.
+
+**Sharing the server GPU.** Ollama there keeps one model loaded and runs one
+request at a time, and other jobs use it too. Jarvis therefore:
+
+- checks Ollama's `/api/ps` before each request; if another model is loaded,
+  or `qwen3-coder:30b` is loaded with a different context than
+  `llm.ollama_context` (someone else's job), it answers with the fallback and
+  sends nothing to the server, so it never forces a reload that would disrupt
+  that job;
+- gives the server `llm.first_token_timeout` (6 s) to start answering; if it's
+  busy, Jarvis cancels and uses the fallback, then skips the server for
+  `llm.slow_backoff_seconds` (30 s);
+- keeps the server's prompt cache warm. The instructions and tool list
+  (~5,700 tokens from the car, ~6,500 at the desk) take ~0.4 s when cached and
+  ~4.3 s to re-read cold. Nothing in them changes from day to day (the date and
+  time go in each question), and every 2 minutes Jarvis looks at `/api/ps`: when
+  our model was just (re)loaded it sends the desk and car prompts once in the
+  background. It never loads the model itself, never touches another job's model,
+  and waits while a question is being answered.
+
+Server-side Ollama settings that matter for speed (in
+`/docker-compose/combined/docker-compose.yaml` on `ai`):
+`OLLAMA_CONTEXT_LENGTH=131072` (match `llm.ollama_context`; all layers fit in
+VRAM with `OLLAMA_FLASH_ATTENTION=1` and `OLLAMA_KV_CACHE_TYPE=q8_0`) and
+`OLLAMA_KEEP_ALIVE=24h` (avoid 10–40 s cold loads).
+
+```powershell
+cd G:\Git\jarvis
+.\.venv\Scripts\jarvis.exe                    # typed chat
+.\.venv\Scripts\jarvis.exe --voice            # press Enter, then speak
+.\.venv\Scripts\jarvis.exe --wake --overlay   # hands-free: "Hey Jarvis..."
+```
+
+Or double-click **Start-Jarvis.cmd** (hands-free + status orb). Right-click the
+orb to quit; drag it to move it. Say "goodbye" to end a voice session.
+
+**Personality and self-settings.** Jarvis has a dry, sarcastic wit scaled by
+`assistant.humor` (0 = strictly professional, 6 = default, 10 = maximum sass);
+the answer always comes first, and jokes are dropped for serious or sensitive
+topics. You can change its settings by asking: "change your greeting to Welcome
+back, Sam", "talk a little faster", "tone down the sarcasm", "use George's
+voice", "call me boss", "wait longer before answering". Changeable: greeting,
+user_name, humor, personality (free-form style requests), speech_speed, voice
+(Kokoro English voices by first name), follow_up_seconds, end_of_speech_pause.
+They're saved in `data/user_settings.json` (applied over config.toml at start)
+and speech changes apply immediately. Safety net: per request, each action tool
+(music, media keys, opening things, settings, memory, reminders) runs at most
+once and at most three in total.
+
+**Speech latency.** Kokoro synthesizes ~3x faster than real time on the CPU, so
+the wait is for the *first* piece: Jarvis now speaks the opening few words
+(up to ~42 characters, at a comma or word break) on their own while the rest of
+the sentence is synthesized, cutting time-to-first-sound from up to ~2 s to
+~0.5-0.8 s. (Kokoro on the GPU via DirectML was tested and fails on this model.)
+
+**Interrupting.** Say **"Hey Jarvis"** while Jarvis is talking: it stops
+mid-sentence, chimes and listens for your next request ("stop" / "never mind" /
+"that's enough" then just leaves it quiet). In the HUD, the red **■ stop** button
+(shown while Jarvis is thinking or speaking) or **Esc** does the same. The mic
+stays live during replies only to hear the wake word, at a slightly stricter
+threshold (`voice.barge_threshold`, 0.6) because Jarvis's own voice reaches the
+mic; tested on its own speech, ordinary sentences score 0.0 and even "Jarvis"
+alone ~0.3. Turn it off with `voice.barge_in = false`.
+
+**Mini window and STOP.** Whenever the HUD page isn't the window in front (another
+app is, the browser is minimized, or no HUD page is open), a small always-on-top
+window shows Jarvis's state (standing by / listening / thinking / speaking, with what
+was heard or said) and has MIC, SPEAK and STOP buttons. Drag it anywhere (remembered
+in `data/minihud.json`); ⤢ or a double-click brings the HUD to the front; × hides it
+until you next leave the HUD. `[hud] mini_window = false` turns it off. **STOP** (also
+in the HUD header, or Esc) stops what Jarvis is doing right now: speech (a reply or an
+announcement), the answer being written, listening, or a yes/no question waiting (as a
+no). Nothing is muted: the next request works as usual.
+
+**Music gets quieter while Jarvis talks.** Whenever Jarvis speaks (replies,
+new-email and reminder announcements), every other app playing sound (YouTube
+Music, Spotify, Plex, videos) fades to 20% of its volume in the Windows Volume
+Mixer, then fades back 1.5 s after Jarvis stops. Apps that are silent or muted
+are left alone, and if you change an app's volume while it's lowered, Jarvis
+leaves your setting. If Jarvis stops mid-sentence, the next start restores the
+levels (`data/ducked.json`). Change the level with `voice.duck_percent` or by
+voice ("keep the music at 30 percent while you talk", 100 = don't lower it);
+`voice.duck_music = false` turns it off. Uses the `pycaw` package.
+
+**Switching AI by voice (or typing).** Say "switch to Claude", "use Claude
+Opus" / "Sonnet" / "Haiku", "switch to this PC", "use the AI server", or "back
+to auto"; "which AI are you using?" tells you. These are handled in code
+(`switching.py`) before any model sees them, so they're instant and work even
+when a backend is down, and the HUD selector follows. A switch can carry a
+request: "switch to Claude and tell me the weather". Requests that only mention
+a backend ("use this PC to open Spotify") aren't treated as switches.
+
+In wake mode, after Jarvis answers it keeps listening ~5 s for a follow-up, so
+you can continue the conversation without repeating the wake word.
+
+## Web HUD
+
+`Start-Jarvis.cmd` (or `jarvis.exe --web`) runs voice + wake word **and** serves
+a HUD at <http://127.0.0.1:8765> (this PC only). The HUD opens in its own Edge app window
+with no tabs or address bar and its own taskbar button, which you can pin
+(right-click > Pin to taskbar). `[hud] app_window = false` opens it as an ordinary
+browser tab instead.
+`--no-voice` gives a typing-only HUD; `--port` changes the port.
+
+- **Look** — a start screen ("[ CLICK TO INITIALIZE ]", or ENTER SILENT to start
+  with spoken replies off; shown once per browser session, skip with `?nosplash`),
+  monospace HUD type on a deep-navy gradient, and an **energy orb** core: ~44
+  luminous ribbons orbiting in 3D around a white-hot center inside a tick-mark
+  bezel (`orb.js`). Its colours, speed and pulse follow Jarvis's state (blue idle,
+  bright cyan listening, gold thinking, green speaking, red fault) and your mic /
+  Jarvis's voice level. **FOCUS** (or `F`) hides the side panels. The previous
+  ring-style core is still available at `?core=rings`; `?demo=thinking` etc.
+  previews a state.
+- **CORE** — animated core that reacts to state (idle / listening / thinking /
+  speaking) and to your mic and Jarvis's voice levels; live transcript and
+  streamed replies; comms log with tool calls (click to see results) and a
+  SERVER/LOCAL tag + timing on each answer; typed commands (press `/` to focus);
+  a **Talk** button (no wake word needed); in-browser approve/decline for
+  confirmations.
+- **Intelligence routing** — AUTO (server, falling back to this PC when busy or
+  slow), SERVER, or LOCAL, with live status of both models.
+- **Audio** — microphone on/off (off = Jarvis isn't listening at all) with a level
+  meter, and speak-replies on/off.
+- **Telemetry / agenda / weather** — CPU, RAM, GPU, VRAM, disks; today's and
+  tomorrow's events from all calendars; current weather.
+- **FILESYSTEM** — read-only map of any drive or folder. Click a file to preview
+  it: images (TIFF/HEIC via ffmpeg), the first 100,000 characters of text files,
+  and a 5-second clip of videos (cut by ffmpeg from ~10% in, any format, cached
+  in `data/preview_cache`). Previews only read files inside `[filesystem]
+  allowed`, only on the local HUD (never the remote API). Zoomable sunburst (Filelight/DaisyDisk style) or
+  squarified treemap (WinDirStat style), inspector, largest-items list,
+  breadcrumbs; clicking a folder past the mapped depth maps it in turn. It opens
+  on **THIS PC** (every drive, then folders) and is instant: sizes come from
+  Jarvis's file index (summed in memory at start and after each re-index), not
+  a fresh walk of the disk. Space the index skips (system files, AppData,
+  FileHistory…) shows as "system & unindexed". RESCAN does a live disk walk of
+  the current folder instead (deep scan allows up to 5 minutes for whole
+  drives). Deep link: `#fs=G:\Git|treemap`.
+
+### Remote access (Android Auto app over WireGuard)
+
+`[remote]` starts a small separate API (not the HUD) on this PC's WireGuard
+address only (here 10.0.0.2:8765, your WireGuard interface). Requests must
+come from the `allow` subnets (100.99.98.0/24) **and** carry
+`Authorization: Bearer <key>` (the key in `config.toml`). A Windows Firewall rule
+"Jarvis remote API (WireGuard)" lets TCP 8765 in on that interface from that
+subnet only. If the tunnel is down at start, Jarvis retries every 30 s.
+
+Remote turns can do everything the desk can, since the phone app is used away from the car
+too: news, weather, calendar, notes, reminders, Wikipedia, file search and file details
+(`file_info`: dates, sizes, what's in a folder), home devices ("turn off the front lights",
+"is the laundry done?"), and the PC's own actions (opening apps, files and web pages, music,
+media keys), which happen on the PC at home. Actions that need a yes/no use the confirm
+read-back: Jarvis reads it back and the next request confirms or cancels it. Only while
+`in_car` is the model told to keep answers short. Home alerts ("the dryer has finished", motion, a leak)
+reach the phone through `/v1/heartbeat` as `kind: "home"` with a `category`, and
+"show me the backyard camera" adds a `picture` (`{"name", "url", "caption"}`) to the
+`/v1/ask` reply. See `docs/jarvisauto-home-automation.md`.
+The car has its own conversation (separate from the desk), follows the HUD's AI
+selection, and shows in the HUD log as YOU · CAR.
+
+| Endpoint | Body | Returns |
+|---|---|---|
+| `GET /v1/ping` | | `{"ok": true, "name": "Jarvis"}` |
+| `POST /v1/ask` | `{"text": "...", "voice": false}` | `{"reply", "backend", "seconds"}` (+ `audio_wav_base64` if `voice`; `map`, `places`, `navigate` when a tool made them; `confirm` when the reply waits for a yes/no) |
+| `GET /v1/map/<id>.png` | `?w=640&h=400&theme=dark\|light` | `image/png`: map + live traffic + markers |
+| `POST /v1/speak` | `{"text": "..."}` | `audio/wav`, Jarvis's voice (24 kHz mono) |
+| `POST /v1/reset` | | clears the car conversation (also automatic after 15 idle minutes) |
+| `POST /v1/heartbeat` | `{"in_car": true, "location": {...}}` | `{"alerts": [{"id", "text", "kind", "sentences"}], "trip": {"destination", "arrive", "minutes_left"} or null}` |
+| `POST /v1/trip` | `{"destination", "lat"?, "lon"?, "location"?}` | start (or replace) the watched trip to a place the driver picked in the car app: the same as the `watch_trip` tool, without a model call or spoken reply. With `lat`/`lon` it goes exactly there (no geocoding). `{"trip": {"destination", "arrive", "minutes_left"}}` (the heartbeat's shape); 400 no destination or GPS fix, 422 place not found, 501 no TomTom key, 502 TomTom failed, 503 Jarvis still starting (retry). The place isn't logged |
+| `POST /v1/route` | `{"location": {...}}` | turn-by-turn for the watched trip (TomTom): `{"destination", "arrive", "duration_s", "distance_m", "traffic_delay_s", "points": [[lat, lon]...], "steps": [{"offset_m", "lat", "lon", "maneuver", "text", "street", "exit"?, "signpost"?, "roundabout_exit"?}]}`; `{"trip": null}` when nothing is watched; 400 no GPS, 501 no TomTom key, 502 TomTom failed, 503 Jarvis still starting (retry) |
+| `GET /v1/home` | `?fresh=1` re-reads every device | every home device, grouped, with a state each (the HUD's HOME snapshot; cached 20 s) |
+| `POST /v1/home/control` | `{"name", "action", "value"}` | `{"text", "item"}`: one button press (the siren and pairing stay voice-only) |
+| `GET /v1/home/camera` | `?name=Backyard camera` | `image/jpeg`: the camera's latest picture (`X-Snapshot-Note`: its age) |
+| `GET /v1/home/history` | `?name=Living Room TV&range=24h` (`7d`, `30d`, `1y`; `@network` for internet / Wi-Fi / who's home) | the card's history: line charts, on/off timeline, time on per day, sessions, events |
+| `POST /v1/transcribe` | the recording as the body: WAV, Ogg/Opus (recommended), M4A, WebM, 3GP, MP3, FLAC… | `{"text": "..."}` (`""` if nothing intelligible), via the desk's Whisper model |
+
+Reply audio starts with 600 ms of silence (`[remote] lead_in_ms`, or `lead_in_ms` in
+the request) so the phone's audio path is open before the first word.
+`/v1/speak` returns Ogg/Opus (~10x smaller) when `Accept` prefers `audio/ogg` or the
+body has `"format": "opus"`; WAV otherwise.
+
+`/v1/ask` also takes the phone's GPS fix: `"in_car": true` and
+`"location": {"lat", "lon", "accuracy_m", "speed_mps", "heading_deg", "age_s", ...}`
+(left out when there's no fix). The model is told where the user is and how fast
+they're driving, and `get_eta` ("how long until I'm home?") routes from there; a
+follow-up without a fix reuses the last one for 15 minutes. Routing uses TomTom with
+live traffic when `[route] tomtom_key` is set, otherwise OSRM/OpenStreetMap (no
+traffic). Saved places (`home`, `work`, ...) go in `[places]`. At the desk, trips
+start from home.
+
+**Traffic on a trip** (needs the TomTom key). "I'm heading to the airport, let me
+know about traffic" starts `watch_trip`: every 2 minutes Jarvis re-routes from the
+phone's latest position and raises an alert when the arrival time moves by 5+
+minutes (later or earlier), or a new slowdown ahead costs 3+ minutes ("Traffic
+update: a traffic jam on I-680 about 6 miles ahead, adding about 7 minutes. You'll
+now reach Eppley Airfield around 4:12, about 7 minutes later."). The app should
+`POST /v1/heartbeat {"in_car", "location"}` about once a minute while driving; the
+response's `alerts` (each with `text` and `sentences` for `/v1/speak`) are new
+since the last call. Without heartbeats, an alert is spoken at the start of the
+next answer. Alerts also show on the HUD. The trip ends on arrival, after 30
+minutes without a position, or on "stop watching traffic". `trip_status` answers
+"am I still on time?". Thresholds: `[route] alert_minutes`, `incident_minutes`,
+`check_seconds`.
+
+**Out and about** (needs the TomTom key; `tools/explore.py`):
+
+* `find_nearby`: "nearest gas station", "coffee near the mall", "an EV charger", "a gas
+  station on the way" (along the watched trip). Ranked by live drive time (Matrix API),
+  with opening hours and, for EV chargers, free plugs right now.
+* `traffic_report`: "how's traffic on I-55?", "any accidents downtown?": speed vs
+  normal (Traffic Flow) plus accidents, closures and road works (Traffic Incidents).
+* `compare_travel_times`: "which is quicker, Costco or Walmart?"
+* `show_map`: around you, a place, or "my route". The PNG (map + traffic tiles +
+  markers) is drawn on the PC, so the TomTom key never leaves it.
+* `navigate_to`: "take me to the second one" / "navigate to Eppley": the `/v1/ask`
+  reply carries `"navigate": {"name", "address", "lat", "lon"}` and the phone starts
+  turn-by-turn navigation. Car app only.
+
+Maps also appear in the HUD log. The `/v1/ask` reply adds `"map": {"id", "url",
+"caption"}` (fetch `url` with the same Bearer key) and, after `find_nearby`,
+`"places": [{"n", "name", "address", "lat", "lon", "drive_minutes", "hours", "phone"}]`.
+Not on the free TomTom key: fuel prices and parking availability.
+
+For the quickest spoken reply: call `/v1/ask` without `voice` and speak the pieces in
+its `sentences` list, fetching `/v1/speak` for the next piece while the previous one
+plays (`"lead_in_ms": 0` for every piece after the first). While the model writes the
+reply, Jarvis already generates the voice for each of those pieces (a long first
+sentence is cut at a comma so the first audio is short), so `/v1/speak` for them is
+usually instant. Pieces that end mid-sentence get no trailing silence.
+
+Speech recognition (desk and phone) takes a `vocabulary` list of names to expect and
+`[voice.corrections]` ("heard" = "meant") in `config.toml`.
+
+Security: the HUD server binds to 127.0.0.1 only; every API call and the WebSocket
+require a random per-launch token embedded in the page, and the WebSocket
+rejects other origins, so other websites in your browser can't drive Jarvis.
+
+## What it can do
+
+`get_time`, `open_app` (approved list in `config.toml` only), `open_url`,
+`media_control` (play/pause/next/volume), `play_music` / `now_playing`, `news_headlines` / `news_article`, `search_files` / `open_file`, `system_status`, `top_processes`,
+`get_weather`, `wikipedia_lookup`, `open_web_search`, `remember` / `recall` /
+`list_notes` / `forget` (long-term memory), `set_reminder` / `list_reminders` /
+`cancel_reminder` (spoken when due), and `calendar_events` once Microsoft 365
+is set up.
+
+**Memory.** "Remember that ..." saves a note in `data/jarvis.db` (if the model only *says* it noted
+something, Jarvis saves it anyway). Saved notes are part of every request (the newest ~1,500 characters;
+past that, the notes closest to each request are added to it), so Jarvis uses them without having to
+think of searching; `recall` searches by meaning and returns only close matches. A note saying how to
+pronounce something ("Siobhan is pronounced Shivawn", "MPH is read as miles per hour") changes what the voice
+says, at the desk and in the car. Something that happens once at a time ("pick up the kids at 4 o'clock")
+isn't saved as a lasting note: Jarvis offers a reminder instead (or keeps it if you say so).
+
+**Music.** "Play Cake radio", "shuffle Green Day", or "play Short Skirt Long
+Jacket by Cake" looks the artist or song up on YouTube Music (via `ytmusicapi`,
+no sign-in) and opens it in the browser, which starts playing by itself; anything
+already playing is paused first. Artist radio works for any artist. Pause, skip
+and volume use the media keys; "what's playing?" reads Windows' media sessions.
+Optional shortcuts go in `[music.presets]`. (iHeartRadio's Windows app was tried
+first: it ignores links to stations, so it can't be started hands-free.)
+
+**File search.** "Find my Night to Shine donation letter", "where's the Jarvis
+config on the G drive?", "PDFs from this week", "search my files for the lease"
+(`search_files`), then "open the second one" / "show it in Explorer"
+(`open_file`). Only the `[filesystem] allowed` folders are searched. At every
+start Jarvis rescans all of them in the background (smallest first, and again
+every `rescan_hours`) into its own index, `data/file_index.db` (SQLite with a
+trigram text index): about 1 million entries here, ~350 MB, and name searches
+answer in ~10 ms. While a rescan runs, the previous index keeps answering.
+Skipped: File History, the recycle bin, node_modules/.git/venvs and AppData.
+Windows Search adds matches *inside* documents where it indexes (here
+C:\Users\you and D:\), automatically when few names match. `open_file` only
+opens items inside the allowed folders and never runs programs or scripts
+(those are shown in Explorer instead).
+
+**News.** "What's the latest news?" reads numbered headlines (NPR, New York
+Times and BBC by default; "local news" = the feed you set as `local`; also world, business,
+technology, science, health, politics, or any topic via Bing News) and asks which
+one you'd like more on. "Tell me more about number two" (or "...the one about
+the explosives") fetches the article and gives a spoken overview; "read me the
+whole article" reads it; "open it" opens it in the browser. The New York Times
+blocks automated reading, so for NYT stories Jarvis uses the same story from
+another outlet (it says so), or NYT's own summary if none is found; "open it"
+uses your signed-in browser for the full NYT article. Feeds are configurable in
+`[news.feeds]`.
+
+### Productivity
+
+**Morning briefing and wrap-up.** "Brief me this morning" (or "morning briefing",
+"brief me"): today's meetings and when to leave for an in-person one (drive time
+from home), mail that needs you grouped by account, reminders, deadlines this week,
+replies you're watching for, the weather and three headlines. "Wrap up my day":
+mail still open from today, sent mail nobody has answered for 3+ days, tomorrow's
+first commitment, unread mail in watched folders, the to-do list, tomorrow's
+reminders and deadlines. Everything is gathered in parallel straight from the tools
+(a few seconds), then read out. The HUD shows a reminder of each command at the top
+left (7-10 AM and 3-6 PM) until you've asked for it that day.
+
+**Focus mode and VIPs.** "Focus for 90 minutes" (or the 30M / 60M / 90M buttons in
+the HUD's **FOCUS · VIP** panel, the column right of the orb): new-email announcements are held except
+from enabled VIPs; when it ends Jarvis says what came in ("While you were focused, 6
+emails came in, from ..."). "End focus" stops it early. The VIP list (`data/vips.json`)
+is edited in the panel (add, remove, switch each on or off, ALL ON / ALL OFF) or by
+voice: "update VIP list", "add Dave Smith, dave@acme.com", "remove Dave", "turn off
+Dave", "turn all VIPs off". An entry is a name, an address, or both; "@acme.com"
+covers a whole company.
+
+**Text messages (read-only, off until you turn them on).** They're private, so SETUP asks first, and both
+settings start off: `[texts] enabled = true` shows them, and `announce = true` also says new ones out loud.
+With Microsoft Phone Link linked to the phone, Jarvis reads the texts
+Phone Link syncs (recent SMS and MMS; not RCS chat messages), with names from the phone's contacts:
+"any new texts?", "what did Alex text me?", "read my texts from yesterday". The HUD's **TEXT
+MESSAGES** panel, under FOCUS · VIP, lists the last 24 hours. New texts are announced ("Text from
+Alex: ..."); a sender not in your contacts is only "a text from a number not in your contacts".
+Announcements follow the Speak switch, the `[email]` quiet hours and focus mode (VIPs by name come
+through). Jarvis only reads Phone Link's database (opened read-only), never sends a text, and never logs
+a message's words.
+
+**Speak switch.** With *Speak replies* off on the HUD Jarvis says nothing out loud, neither replies nor
+announcements (email, texts, reminders, home alerts, meeting prep) nor chimes; everything still shows
+on the HUD, and yes/no questions appear there. The switch is kept across restarts (`data/controls.json`).
+
+**Email.** "What needs me?" / "anything important since 8?" sorts unread mail (Inbox
+and watched folders) by rules into needs-you, bills & receipts, and FYI, and reads
+only the needs-you ones (VIPs first). "Reply to that and say Thursday at 2 works":
+read back, sent only after your yes, in the same thread. From the car, replies are
+saved and offered for a yes after your next request at the desk. "Remind me if Dave
+hasn't replied by Friday" watches for the reply (quiet if it comes, spoken if it
+doesn't); "who am I waiting on?" lists sent mail with no answer for 3+ days.
+**Deadlines:** "respond by Dec 5", "renewal due 1/15" and similar in the last two
+weeks of mail; "find deadlines", then "add number 2" puts it on a calendar (all day,
+after your yes) with a reminder a week ahead. The morning briefing mentions new ones.
+
+**Meetings.** Ten minutes before a meeting with other people in it (Microsoft 365
+calendars), Jarvis says who's in it, their latest email, what was agreed last time
+and anything open with them; "prep me for my next meeting" does it on request.
+"Take notes" records your microphone and the PC's sound (the other side of a call)
+separately, transcribes both on this PC as it goes, and holds announcements meanwhile;
+"stop taking notes" has the AI server write a summary, decisions and action items
+(a minute or two later Jarvis says they're ready). Notes go to `data/meeting_notes/`
+(Markdown with the transcript). "Go through the action items" makes a reminder for
+each of yours after a yes. Uses `soundcard` for the PC's sound.
+
+**Desk helpers.** Copy some text, then "make this more professional", "summarize
+this", "turn this into bullet points": the result goes back on the clipboard, ready
+to paste. "Add to my list: call the insurance agent" / "what's on my list?" / "mark
+2 done" keeps a to-do list (`data/todo.json`), separate from memory notes.
+
+### Home devices
+
+The `home` tool checks and controls devices on the LAN listed under `[home]` in
+`config.toml`: "what's on in the house?", "turn off the garage TV", "put Netflix on
+in the bedroom", "kitchen speaker volume 30", "pause the office speaker", "is the
+printer low on ink?", "dim the office lights to 40", "close the shades".
+
+| Kind | How | Notes |
+|---|---|---|
+| `roku` | ECP, HTTP port 8060 | Needs *Control by mobile apps > Network access* = Default on each Roku, or it only reports status. Apps launch from a table of well-known channel ids. |
+| `cast` | Google Cast, port 8009 | Volume, mute, play/pause/stop/skip, what's playing. |
+| `androidtv` | Android TV Remote, ports 6466-6467 | One-time pairing: "pair the living room TV", then read out the code shown on the TV. |
+| `bose` | SoundTouch, HTTP port 8090 | Power, volume, mute, presets, TV/Bluetooth source. |
+| `printer` | IPP, port 631 | Status and ink/toner levels. |
+| `lutron` | Caseta LEAP, port 8081 | One-time pairing: "pair the Lutron bridge", then press the button on the back of the bridge. Lights, shades, fans and scenes then appear automatically (new ones within 10 minutes). Optional shorter names: `names = {"Basement Sitting Area Main Lights" = "Basement Lights"}` on the device entry (the bridge's name still works too). |
+
+Cloud-connected appliances, configured in their own sections under `[home]`:
+
+| Section | What | Sign-in |
+|---|---|---|
+| `[home.lg]` | LG ThinQ washer/dryer: state, time left, "the dryer has finished" | Personal Access Token from connect-pat.lgthinq.com |
+| `[home.nest]` | Nest thermostat: temperature, setpoint, mode, eco, fan | Google Device Access project + `python -m jarvis.tools.nest auth` |
+| `[home.ring]` | Ring cameras: status, battery, motion history, snapshots, motion detection, siren (asks first), real-time motion announcements | `python -m jarvis.tools.ring auth` (unofficial API; only a refresh token is stored) |
+
+| `[home.mocreo]` | MOCREO sensors, read locally: the hub runs in Hybrid Mode and publishes to the Mosquitto broker on the docker VM (`/docker-compose/mosquitto`), Jarvis subscribes read-only. Temperature / leaks, named in `[home.mocreo.names]`; alerts for leaks, per-sensor limits (`[home.mocreo.limits]`) and sensors that go quiet | MQTT user `jarvis` (password in `config.toml`); the hub's own MQTT login is in `data/home/mocreo_hub_mqtt.json` |
+| `[home.ge]` | GE appliances via SmartHQ, live connection: the dishwasher's state, wash stage, time left, door, rinse aid, "the dishwasher has finished"; the dishwasher can also be started, paused or cancelled (GE's remote start: someone must close the door and press Remote Enable on it first, so it can't start open or empty). Other GE appliances are read-only | `python -m jarvis.tools.ge auth` (handles the emailed code; only a refresh token is stored) |
+| `[home.chargepoint]` | ChargePoint home charger: plugged in / charging, kW, kWh and miles added, start / stop, "the car has finished charging" | `python -m jarvis.tools.chargepoint auth` (password, or the browser's `auth-session` cookie if the bot check blocks it) |
+| `[home.meross]` | Meross smart plugs: on/off, power in watts (metering models), by their names in the Meross app | `python -m jarvis.tools.meross auth` (only the session token is stored) |
+| `[home.govee]` | Govee lights and plugs: on/off, brightness, color and white temperature, scenes (Govee's, your DIY scenes and snapshots), multi-colour patterns across the light's sections, music mode; a double-width HOME card with preset buttons (`[home.govee.presets]`); "the Govee lights" when there is one | `api_key` from Govee Home: Profile > Settings > Apply for API Key; check with `python -m jarvis.tools.govee` |
+| `[home.blueair]` | Blueair air purifiers: air quality (PM2.5), filter use, on/off, auto / night mode, fan speed | `python -m jarvis.tools.blueair auth` (only the session is stored, not the password) |
+| `[home.dogwatch]` | DogWatch SmartFence transmitter: online on the network and checking in with DogWatch (via Pi-hole's query log); spoken alert when it drops | optional `pihole_password` (a Pi-hole app password); FortiGate policy "Jarvis to DogWatch fence" (HTTP) |
+| `[home.bhyve]` | B-hyve sprinkler timer: schedule on/off, watering now (zone, time left), rain delay, next and last watering; water a zone (asks first), stop, set/cancel a rain delay; "the sprinklers have finished" | `python -m jarvis.tools.bhyve auth` (only the session token is stored) |
+| `[home.fortigate]` | The FortiGate (read-only `network` tool): "is the internet up?", bandwidth in use, "who's home?" / "is Sam home?" (phones on the Wi-Fi, from `[home.fortigate.people]`), and an announcement when a never-seen device joins | A REST API admin with a read-only profile, trusted host = this PC |
+
+Questions about the thermostat, the laundry, the internet or who's home read the device before the model answers.
+
+**HOME screen.** The HUD's HOME tab (or "show home status") shows every device above, grouped (lights,
+climate, TVs, speakers, appliances, car, cameras, plugs, office), with the internet status and who's home
+across the top and anything needing attention highlighted. Cards have one-touch controls: lights on/off and
+brightness, TV power/volume/mute, speaker play/pause/volume, thermostat ±1° / heat / cool / eco / off,
+charger start/stop, plugs on/off, and a camera's latest picture. It refreshes every minute while open.
+The siren and pairing stay voice-only (they ask first / need you at the device).
+
+**Home history.** Every HOME reading (every 2 minutes) is kept in `data/home/history.db` (`[home.history]`,
+on by default): temperatures, humidity, set points, freezers, air quality, purifier fan and filter, ink,
+camera battery and Wi-Fi, charging energy, internet speed, firewall load, Wi-Fi clients and radio use, switch
+PoE, and the weather outside; how long each TV, speaker, light, plug, appliance and purifier was on, the furnace
+heating or cooling, the sprinklers watering, the car charging, who was home, and outages; and moments: camera
+motion, every home alert, what a speaker or TV played, and B-hyve's own watering log (zone, minutes, gallons).
+Raw readings are kept 35 days, hourly low / average / high forever. Each card's 📈 button (and a click on the
+network row) opens its graphs for 24 hours, 7 days, 30 days or a year. Ask by voice too: "how long was the
+living room TV on today?", "how cold did the garage freezer get last night?", "how often did the sprinklers
+run this month?", "when did Alex get home?", "what was on the most this week?" (the `home_history` tool).
+
+Pairing certificates and tokens are kept in `data/home/`. The FortiGate allows only this PC to
+reach these ports, one way (devices on the IoT network can't start connections back).
+
+Risky actions (currently: deleting a memory) ask for a spoken or typed yes/no,
+and the code — not the model — decides whether it happened.
+
+## Configure
+
+Use the HUD's **SETTINGS** tab, or edit `config.toml` yourself (git-ignored; `config.example.toml`
+documents every option).
+
+**SETTINGS tab.** Every section and setting in `config.toml`, plus the documented ones you haven't set
+(greyed, with **set** / **ADD THIS SECTION**), each with its note from `config.example.toml`. Search finds a
+setting by name or note. Lists (folders, aliases) are one per line; email accounts, devices and calendars are
+cards you can add and remove. Saving changes only the lines that changed, so comments and layout stay. The
+result is checked by loading it as Jarvis would, and the previous file is kept in `data/config_backups` (last
+20). **EDIT FILE** edits the whole file as text. Secrets (keys, tokens, passwords, secret calendar addresses)
+never go to the page: it shows only whether each is set, an empty box keeps the saved one, and in the file view
+they show as `"__KEEP:…__"` markers. A value changed by voice ("speak faster") wins over `config.toml` and is
+pointed out. **SETUP** asks the first-run questions again. **RESTART JARVIS** applies saved settings. Without a `config.toml` the tab shows the example, and
+saving creates the file.
+
+The main sections:
+
+- `[assistant]` the assistant's name; `user_name`, how it addresses you ("sir", "ma'am", your name, or
+  empty for neither, used in its own messages too: "Sam, the dishwasher has finished"); home location
+  for weather; units
+- `[apps]` the allowlist of apps Jarvis may open
+- `[voice]` microphone/speaker (partial device name), Whisper size, Piper voice,
+  wake-word sensitivity
+- `[llm]` model name, `reasoning_effort` (`"none"` = fast; try `"low"` if it
+  makes poor choices)
+
+### Calendars
+
+`[calendar]` in `config.toml` merges any number of sources (duplicates of the
+same meeting across calendars are shown once):
+
+- **Microsoft 365** accounts (`[[calendar.microsoft]]`), read through the
+  multi-tenant Entra app *Jarvis Calendar (local assistant)* (delegated
+  `Calendars.Read` only; created with `scripts/create_entra_app.py`). Sign in
+  with `.\.venv\Scripts\jarvis.exe --calendar-login [account]`. Use a
+  private browser window so the browser doesn't reuse another signed-in
+  account; Jarvis rejects a sign-in that doesn't match the configured account.
+  Tokens are DPAPI-encrypted in `data/graph_token_cache.bin`.
+- **iCal feeds** (`[[calendar.ics]]`), e.g. Google's *Secret address in iCal
+  format*. Fetched at most every 10 minutes.
+
+**Changing events** ("put lunch with Bob on my Google calendar Thursday at noon",
+"move my dentist appointment to 4:30", "cancel tomorrow's standup"): the tools
+`calendar_add`, `calendar_change` and `calendar_cancel` work on the Microsoft 365
+accounts (delegated `Calendars.ReadWrite`) and on Google Calendar (`[calendar.google]`,
+the Calendar API with scope `calendar.events`). Every change is read back (calendar,
+title, day and time; guests to be notified) and needs a yes, at the desk or from the
+car app. With no calendar named, Jarvis asks; an event is found by words from its
+title (plus its date) and several matches are asked about. Sign in with
+`--calendar-login` (Microsoft: device code per account; Google: browser sign-in).
+
+Google Calendar setup (once): in console.cloud.google.com create a project, enable
+the *Google Calendar API*, configure the OAuth consent screen (External; publish it
+"In production" so the sign-in doesn't expire after 7 days; Google will show an
+"unverified app" warning for your own app), create an OAuth client of type *Desktop
+app*, download its JSON as `data/google_client_secret.json`, then run
+`--calendar-login`. Once signed in, that calendar is read through the API (live)
+instead of its iCal link (`replaces_ics`).
+
+With Google **Advanced Protection** no app may connect to the calendar
+(`Error 400: policy_enforced`); use `mode = "web"` in `[calendar.google]` instead:
+adding opens Google Calendar's own new-event page in Edge, filled in, and you click
+Save; moving or cancelling finds the event in that calendar's iCal link (`ics`) and
+opens its day for you to change it. Desk only; no sign-in or Cloud project needed.
+
+### Email
+
+"Send an email to Bob from work saying…" `[email]` lists the accounts
+(`[[email.accounts]]`, each with spoken `names`) and an address book
+(`[email.contacts]`). Set up with `.\.venv\Scripts\jarvis.exe --email-login`:
+
+- **Microsoft 365** (`type = "microsoft"`): the same Entra app as the calendar,
+  signed in with delegated `Mail.Send` + `People.Read` (+ `Calendars.Read`).
+  Sent through Microsoft Graph; a copy goes to Sent Items. Names are looked up in
+  the address book, then the account's contacts/people.
+- **Gmail** (`type = "gmail"`): an app password (2-Step Verification required),
+  checked against Gmail and saved DPAPI-encrypted in `data/`; sent over SMTP.
+- **Gmail in Edge** (`type = "gmail_web"`, for accounts where app passwords and
+  third-party access are blocked, e.g. Google Advanced Protection): Jarvis opens a
+  filled-in Gmail compose window in an Edge profile (`edge_profile`, default the
+  `[music]` one) and you click Send. Desk only.
+
+Reading (Microsoft 365 accounts, `Mail.Read`, read-only, nothing is marked read):
+"Any new email?" checks the Inbox; "Check the Clients folder" / "Anything unread in
+Invoices on Acme Corp?" checks a folder or subfolder at any depth (spoken names
+match loosely; "Inbox/Clients" picks one when names repeat); "Any email from Bob?"
+searches every folder; "Check all my folders" covers everything except Deleted
+Items, Junk, Drafts and Sent; "What folders do I have?" lists folders with unread
+counts. New mail is announced from the Inbox and from each account's
+`watch_folders` (e.g. `["Clients", "Invoices"]`, or `["all"]`), so mail that rules
+file away is announced too. Gmail can't be read (Advanced Protection).
+
+Nothing is sent without a yes to a read-back of the account, recipients, subject
+and text: at the desk through the normal confirmation (voice or HUD); from the
+car app, Jarvis reads it back and the next reply ("yes" / "no") sends or cancels
+it (anything else drops it; it expires after 3 minutes). With no account named,
+Jarvis asks which one; an unknown or ambiguous recipient is asked about, never
+guessed.
+
+### Movies and TV (Radarr / Sonarr)
+
+`[radarr]` and `[sonarr]` in `config.toml`: `url` and `api_key` (Settings -> General ->
+Security), optionally `quality_profile` / `root_folder` (default: what most of the
+library already uses). "Download Dune Part Two" looks the title up, reads back the
+match ("Add the movie Dune: Part Two (2024) to Radarr and start downloading it now?")
+and on a yes adds it with the search started immediately; already in the library but
+missing -> a new search; already downloaded -> says so. Shows: the whole show, or
+"just season 3". "What's downloading?" reads both queues. Works from the car too (the
+yes/no is the next request).
+
+### Plex
+
+`[plex] url` and `token` (your X-Plex-Token): "scan the Movies library", "refresh Plex
+TV", "scan all Plex libraries" start a library scan (Plex's "Scan Library Files");
+"is Plex still scanning?" reports running scans.
+
+### qBittorrent
+
+`[qbittorrent] url` (plus `username` / `password` if its Web UI asks this PC to log in):
+"how are the torrents doing?" lists what's downloading (progress, speed, time left),
+what's stalled for lack of seeds, and what's finished. Read-only.
+
+### SyncBack
+
+If SyncBack (Free, SE or Pro) is installed, Jarvis finds it and its profiles by itself
+(override with `[syncback] exe` / `profiles_dir`). "Sync the movies", "run the Pixar
+and Disney syncs", "sync everything" start those profiles minimized in the background
+(`SyncBackFree.exe -m "<profile>"`); short names match the full profile names. "How did
+the syncs go?" reads each profile's last run and result; a run Jarvis started posts
+"SyncBack: Movie sync finished." on the HUD when it ends. Works from the car app too.
+
+## Adding a tool
+
+Write a function, then register it in a module under `src/jarvis/tools/`:
+
+```python
+reg.add("name", "What it does and when to use it.",
+        params({"arg": {"type": "string"}}, ["arg"]), func,
+        confirm=False)   # True = ask the user first
+```
+
+Keep descriptions specific — a small local model relies on them heavily.
+
+## Development
+
+```powershell
+python -m uv run pytest                       # unit tests
+python -m uv run python scripts/smoke_test.py # end-to-end against LM Studio
+python -m uv run python scripts/voice_selftest.py  # TTS -> wake word -> STT, no mic
+```
+
+Logs go to `jarvis.log` (`-v` for verbose).

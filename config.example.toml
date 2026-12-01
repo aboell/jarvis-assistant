@@ -1,0 +1,348 @@
+# Jarvis configuration. Copy to config.toml and edit; config.toml is git-ignored.
+
+[llm]
+# Must point at a LOCAL model server (LM Studio by default). Jarvis refuses to
+# start if this resolves to a public internet address, so it can never fall
+# back to a cloud AI provider by accident.
+base_url = "http://localhost:1234/v1"
+model = "gemma-4-e4b-it"
+temperature = 0.4
+max_tool_rounds = 6
+# Rough budget for conversation history sent to the model, in characters
+# (~4 chars per token). Keep well under the model's loaded context length.
+history_char_budget = 18000
+# Set true only if you deliberately run the model server on another machine
+# on your LAN (private IPs are already allowed; this allows ANY address).
+allow_non_local_llm = false
+# "none" turns off the model's hidden "thinking" step: ~10x faster replies,
+# which matters for voice. Try "low" or "medium" if it makes poor decisions;
+# "" uses the server default.
+reasoning_effort = "none"
+
+# With [llm.fallback] set: if the main server hasn't started answering within
+# this many seconds (GPU busy with other work, model reloading), cancel and use
+# the fallback, then skip the main server for slow_backoff_seconds. 0 = never.
+first_token_timeout = 6.0
+slow_backoff_seconds = 30
+# Ollama only: don't use the server when another job has it loaded with a
+# different model or context size (avoids forcing reloads that disrupt that job).
+# Set to the server's OLLAMA_CONTEXT_LENGTH; 0 = no check.
+ollama_context = 0
+
+# Optional: reach a model server that only listens on its own localhost via SSH.
+# [llm.tunnel]
+# ssh_host = "gpu-box"     # an entry in ~/.ssh/config
+# local_port = 11435
+# remote_port = 11434
+
+# Optional: a second local server to use when the primary is unreachable.
+# [llm.fallback]
+# base_url = "http://localhost:1234/v1"
+# model = "gemma-4-e4b-it"
+# reasoning_effort = "none"
+
+# Optional Claude tier via the Claude Code CLI and your claude.ai subscription
+# (no API key). Requires `claude` installed and signed in with a Pro/Max plan.
+# [llm.claude]
+# enabled = true
+# model = "sonnet"
+# fast = false           # Opus only; on a subscription it's paid from usage credits
+# auto_fallback = true
+# max_turns = 8
+# timeout = 150
+# persistent = true       # one warm Claude Code process: much faster after the first answer
+# prefer = "local"        # AUTO: "local" first, or "claude" first for speed
+[assistant]
+name = "Jarvis"
+# How Jarvis addresses you, e.g. "Sam" or "sir". Leave empty for neither.
+user_name = ""
+# Default place for weather questions, e.g. "Springfield, Illinois". Leave empty to
+# have Jarvis ask.
+home_location = ""
+# "imperial" or "metric"
+units = "imperial"
+
+# Applications Jarvis may open. The model can only pick a NAME from this list;
+# it can never supply its own command. Values are passed to the Windows shell
+# (App Paths names, full paths, or URIs like ms-settings:).
+[apps]
+browser = "chrome.exe"
+chrome = "chrome.exe"
+edge = "msedge.exe"
+notepad = "notepad.exe"
+calculator = "calc.exe"
+"file explorer" = "explorer.exe"
+"task manager" = "taskmgr.exe"
+terminal = "wt.exe"
+"vs code" = "code.exe"
+outlook = "olk.exe"
+word = "Winword.exe"
+excel = "excel.exe"
+powerpoint = "powerpnt.exe"
+onenote = "OneNote.exe"
+teams = "ms-teams.exe"
+slack = "Slack.exe"
+vlc = "vlc.exe"
+paint = "mspaint.exe"
+"snipping tool" = "SnippingTool.exe"
+settings = "ms-settings:"
+
+[voice]
+# Speech-to-text (faster-whisper). Runs on the CPU so the GPU stays free for
+# the language model. Options: tiny.en, base.en, small.en, medium.en,
+# distil-large-v3. Bigger = more accurate but slower (on a fast desktop CPU:
+# small.en ~1.6 s per sentence, base.en ~0.5 s).
+stt_model = "base.en"
+stt_device = "cpu"          # "cuda" if you have spare VRAM
+stt_compute_type = "int8"   # "float16" with cuda
+# Text-to-speech, all local. Compare voices: scripts\voice_samples.py
+#   engine "kokoro": most natural. Voices: bm_george, bm_lewis, bm_daniel,
+#     bm_fable (British male), am_michael, am_adam (American male), and
+#     bf_/af_ female voices. ~3x faster than real time on this CPU.
+#   engine "piper": fastest. Voices in models/piper: en_GB-alan-medium,
+#     en_GB-northern_english_male-medium, en_US-ryan-high
+tts_engine = "piper"
+tts_voice = "en_GB-alan-medium"
+tts_speed = 1.15            # 1.0 = normal; higher = faster
+# Part of the device name, e.g. "BRIO" or "USB Condenser". Empty = Windows default.
+input_device = ""
+output_device = ""
+# Wake word for --wake mode (openWakeWord built-in: hey_jarvis, alexa, hey_mycroft)
+wake_word = "hey_jarvis"
+wake_threshold = 0.5        # raise if it triggers falsely, lower if it misses you
+silence_seconds = 0.6       # pause length that ends your sentence
+# While Jarvis talks, other apps (music, videos) drop to this percent of their volume
+# and fade back after. 100 = not lowered. By voice: "keep music at 30 percent when you talk".
+duck_music = true
+duck_percent = 20
+max_utterance_seconds = 20
+# After answering, keep listening this long for a follow-up without the wake word.
+follow_up_seconds = 5
+# Names and words speech recognition should expect (desk mic and the phone app)
+# vocabulary = ["Smith", "Jane Smith", "Springfield"]
+
+# [voice.corrections]
+# What speech recognition hears = what you meant (whole words, any case)
+# "Jane Smyth" = "Jane Smith"
+
+[memory]
+# SQLite file for long-term notes and reminders (relative to the project folder).
+db_path = "data/jarvis.db"
+# Embedding server for memory search ("" = same as llm.base_url)
+embed_base_url = ""
+embed_model = "text-embedding-nomic-embed-text-v1.5"
+
+[calendar]
+# Calendars Jarvis can read (data only, no AI). Sign in to the Microsoft
+# accounts once with:  .venv\Scripts\jarvis.exe --calendar-login
+enabled = false
+# Entra app registration (multi-tenant, public client flows on, delegated
+# Calendars.Read) used for every Microsoft account below.
+client_id = ""
+
+# One block per Microsoft 365 / Outlook account. tenant defaults to the
+# email domain.
+# [[calendar.microsoft]]
+# label = "Work"
+# account = "you@example.com"
+
+# Any iCalendar feed. For Google: Calendar settings -> (your calendar) ->
+# Integrate calendar -> "Secret address in iCal format". Treat it like a password.
+# [[calendar.ics]]
+# label = "Google"
+# url = "https://calendar.google.com/calendar/ical/.../basic.ics"
+
+[filesystem]
+# Folders the web HUD's filesystem map may scan (read-only: names and sizes).
+# Anything else is refused by the server, including links that point outside.
+# The same folders are what file search ("find my ...") covers.
+rescan_on_start = true   # rebuild the file index (data/file_index.db) in the background at every start
+rescan_hours = 24        # and again after this many hours
+allowed = [
+  '~',        # your user folder
+  # 'D:\',
+]
+
+[email]
+# Sending email (always read back and confirmed). Set up with:  .venv\Scripts\jarvis.exe --email-login
+enabled = true
+# [[email.accounts]]
+# label = "Work"
+# address = "you@company.com"
+# type = "microsoft"                 # Microsoft 365, via the [calendar] client_id app
+# names = ["work", "company"]        # what you'd say: "send it from work"
+# watch_folders = ["Clients"]        # also announce new mail filed here by rules (["all"] = every folder)
+# [[email.accounts]]
+# label = "Personal Gmail"
+# address = "you@gmail.com"
+# type = "gmail"                     # app password, saved encrypted by --email-login
+# display_name = "Your Name"
+# names = ["personal", "gmail"]
+#   (or type = "gmail_web": a filled-in Gmail compose window in Edge, you click Send; no password)
+# [email.contacts]
+# "Jane" = "jane@example.com"
+
+[texts]
+# Text messages from the phone through Microsoft Phone Link (read-only). Off until you turn it on: they're
+# private. Needs Phone Link set up on this PC.
+enabled = false          # show texts on the HUD and answer "any new texts?"
+announce = false         # also say new ones out loud (Speak switch, quiet hours and focus still apply)
+
+[productivity]
+# Morning briefing ("brief me this morning") and wrap-up ("wrap up my day"), focus mode and VIPs,
+# "what needs me?", replies by voice, follow-ups, deadlines from mail, meeting prep and notes,
+# clipboard actions and the to-do list. See README "Productivity". All settings optional.
+# briefing_news = ["top"]            # headline topics for the morning briefing
+# briefing_headlines = 3
+# deadline_calendar = "Work"         # where deadlines found in mail go (default: the mail's account)
+# meeting_prep_minutes = 10          # spoken prep this long before a meeting with other people
+# waiting_on_days = 3                # "who am I waiting on?": sent mail unanswered this long
+
+[home]
+# Devices on the LAN Jarvis can check and control with the `home` tool ("turn off the garage TV",
+# "kitchen speaker volume 30", "dim the office lights to 40", "is the printer low on ink?").
+# kind: roku | androidtv (Google TV, one-time pairing code) | cast (Google/Nest speaker) | bose (SoundTouch)
+#       | printer (status over IPP) | lutron (Caseta bridge: its lights/shades/fans appear automatically
+#       after a one-time pairing: "pair the Lutron bridge", then press the button on the bridge).
+# Give devices fixed addresses (DHCP reservations). Rokus must have Settings > System > Advanced system
+# settings > Control by mobile apps > Network access set to Default, or they only report status.
+# [[home.devices]]
+# name = "Garage TV"
+# kind = "roku"
+# host = "192.168.1.49"
+# aliases = ["garage roku"]
+# [[home.devices]]
+# name = "Kitchen speaker"
+# kind = "cast"
+# host = "192.168.1.8"
+# [home.lg]                 # LG ThinQ washer/dryer/etc.: status, time left, "the dryer has finished"
+# token = ""                # Personal Access Token from https://connect-pat.lgthinq.com
+# country = "US"
+# [home.nest]               # Google Nest thermostat: temperature, setpoint, mode, eco, fan
+# project_id = ""           # Device Access project (console.nest.google.com/device-access, $5 one time)
+# client_id = ""            # Google Cloud OAuth client, type Web application, redirect http://localhost:8089/
+# client_secret = ""
+# units = "F"               # then sign in once:  python -m jarvis.tools.nest auth
+# [home.fortigate]          # internet status, who's home, new-device alerts (read-only REST API admin)
+# host = "192.168.1.1"
+# token = ""
+# announce_new_devices = true
+# [home.fortigate.people]
+# Sam = ["192.168.1.20"]   # phone by IP (reserved) or MAC
+# [home.mocreo]             # MOCREO sensors over local MQTT (hub in Hybrid Mode -> a Mosquitto broker)
+# mqtt_host = "192.168.1.10"
+# mqtt_port = 1883
+# mqtt_user = "jarvis"
+# mqtt_password = ""
+# units = "F"
+# alerts = true             # leaks, sensors going quiet, and these limits:
+# [home.mocreo.names]       # sensor id from the topic mocreo/<hub>/node/<id>/data -> name
+# "0030AEA4040DD000" = "Garage freezer"
+# [home.mocreo.limits]
+# "Garage freezer" = [-20, 10]
+# [home.ge]               # GE appliances via SmartHQ (read-only): dishwasher state, time left, "has finished"
+# enabled = true            # sign in: python -m jarvis.tools.ge auth
+# announce = true
+# [home.chargepoint]        # ChargePoint home charger: status, kWh/miles added, start/stop, "finished charging"
+# enabled = true            # sign in: python -m jarvis.tools.chargepoint auth
+# announce_done = true
+# [home.history]            # keep what the HOME screen sees (data/home/history.db): graphs on each card,
+# enabled = true            #   "how long was the TV on today"; raw readings 35 days, hourly forever
+# [home.bhyve]              # B-hyve sprinkler timer: schedule, rain delay, water a zone (asks), stop
+# enabled = true            # sign in: python -m jarvis.tools.bhyve auth  (only the session token is stored)
+# announce = true           # "the sprinklers have finished watering"
+# [home.dogwatch]           # DogWatch SmartFence transmitter: online / checking in; alerts when it drops
+# host = "192.168.1.3"
+# pihole_url = "http://192.168.1.10:8088"   # optional: Pi-hole shows when it last checked in with DogWatch
+# pihole_password = ""      # a Pi-hole app password
+# alert_minutes = 5
+# [home.blueair]            # Blueair purifiers: air quality, filter, on/off, auto/night, fan speed
+# enabled = true            # sign in: python -m jarvis.tools.blueair auth  (only the session is stored)
+# region = "us"
+# [home.govee]              # Govee lights / plugs: on/off, brightness, color (cloud API key from the
+# api_key = ""              #   Govee Home app: Profile > Settings > Apply for API Key)
+# [home.meross]             # Meross smart plugs: on/off, power use (sign in: python -m jarvis.tools.meross auth)
+# enabled = true
+# region = "us"
+# [home.ring]               # Ring cameras: status, battery, motion history, snapshots, siren, motion alerts
+# enabled = true            # sign in once:  python -m jarvis.tools.ring auth  (email, password, 2-step code)
+# announce_motion = true
+# motion_cooldown_minutes = 5
+# [[home.devices]]
+# name = "Lutron"
+# kind = "lutron"
+# host = "192.168.1.6"
+# names = { "Basement Sitting Area Main Lights" = "Basement Lights" }   # optional shorter names
+
+[music]
+# "Play Cake radio" / "shuffle Green Day" / "play Short Skirt Long Jacket by Cake"
+# opens YouTube Music in the browser (it starts playing by itself).
+enabled = true
+# edge_profile = "you@example.com"   # open in this Edge profile (account email, profile name or
+#                                    # folder like "Profile 2"); empty = the default browser
+# Optional shortcuts: spoken name = artist name, or a YouTube Music playlist id / URL.
+[music.presets]
+# "road trip" = "PLxxxxxxxxxxxxxxxx"
+# "the boss" = "Bruce Springsteen"
+
+[news]
+enabled = true
+count = 5            # headlines read per request
+# Extra or replacement feed categories (RSS URLs). Built in: top, world, local
+# (set your own local feed), business, technology, science, health, politics, new york times.
+[news.feeds]
+# sports = ["https://www.espn.com/espn/rss/news"]
+
+[filesystem.aliases]
+# Spoken names for folders in file search, e.g. "is there a show on my media drive"
+# media = 'M:\'
+
+[remote]
+# Remote API for a phone / Android Auto app over WireGuard. Off unless enabled.
+enabled = false
+host = "10.0.0.2"              # this PC's WireGuard address (listens there only)
+port = 8765
+allow = ["10.0.0.0/24"]        # client subnets allowed (the WireGuard network)
+key = ""                       # 32+ random characters; the app sends "Authorization: Bearer <key>"
+# lead_in_ms = 600             # silence before each reply WAV so the phone/Bluetooth doesn't clip the first word
+#                              # (an app can also send "lead_in_ms" in the request body)
+
+[route]
+# Driving times / ETA (get_eta), from the phone's GPS position (car app) or from home (desk).
+# With a TomTom key: live traffic (free at developer.tomtom.com, 2,500 requests/day).
+# Without one: OSRM + OpenStreetMap (free, no key, no traffic).
+tomtom_key = ""
+
+# Watching a drive ("I'm heading to the airport, let me know about traffic"; needs the TomTom key):
+alert_minutes = 5        # speak up when the arrival time moves this much
+incident_minutes = 3     # ...or a new slowdown ahead costs this much (closures always)
+check_seconds = 120      # how often to re-check (each check is one TomTom request)
+
+[places]
+# Saved places, e.g. "how long until I'm home?". "home" defaults to [assistant] home_location.
+# home = "123 Main St, Springfield, IL"
+# work = "1 Corporate Dr, Springfield, IL"
+
+# Movies and TV: Jarvis looks up titles, adds them and starts the download search right away (after
+# your spoken yes), and reports what's downloading. API key: Settings -> General -> Security.
+[radarr]
+url = ""            # e.g. "http://movies.example.lan"
+api_key = ""
+# quality_profile = ""   # optional, by name; default = the one most of the library uses
+# root_folder = ""       # optional; default = the one most of the library uses
+
+[sonarr]
+url = ""            # e.g. "http://tv.example.lan"
+api_key = ""
+
+# qBittorrent (read-only status: "how are the torrents doing?")
+[qbittorrent]
+url = ""           # e.g. "http://torrent.example.lan"
+username = ""      # only if the Web UI asks this PC for a login
+password = ""
+
+# Plex: "scan the Movies library". token = your X-Plex-Token (Plex Web: a title's ... > Get Info >
+# View XML; it's the token= at the end of that page's address).
+[plex]
+url = ""           # e.g. "http://192.168.1.20:32400"
+token = ""

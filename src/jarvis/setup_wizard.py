@@ -1,0 +1,128 @@
+"""First-run setup (the HUD's SETUP window): what this PC has, checking an AI server, and saving the answers.
+
+The answers go into config.toml through config_editor.apply_changes, so a config.toml the user already has
+keeps its comments and everything the wizard didn't ask about.
+"""
+
+from __future__ import annotations
+
+import logging
+import shutil
+import time
+from urllib.parse import urlparse
+
+import httpx
+
+from . import config_editor
+from .config import DEFAULT_CONFIG, ConfigError, _is_local_address
+
+log = logging.getLogger(__name__)
+
+# where the usual local model servers listen (OpenAI-compatible)
+KNOWN_SERVERS = {"lmstudio": "http://localhost:1234/v1", "ollama": "http://localhost:11434/v1"}
+
+
+def _audio_devices() -> dict:
+    try:
+        import sounddevice as sd
+
+        ins, outs = [], []
+        for d in sd.query_devices():
+            name = str(d.get("name", "")).strip()
+            if d.get("max_input_channels", 0) > 0 and name not in ins:
+                ins.append(name)
+            if d.get("max_output_channels", 0) > 0 and name not in outs:
+                outs.append(name)
+        return {"inputs": ins[:40], "outputs": outs[:40]}
+    except Exception:  # noqa: BLE001
+        return {"inputs": [], "outputs": []}
+
+
+def status() -> dict:
+    """What the wizard needs to know about this PC."""
+    from .tools.texts import PhoneLink
+
+    try:
+        phone_link = PhoneLink().available()
+    except Exception:  # noqa: BLE001
+        phone_link = False
+    servers = {}
+    for name, url in KNOWN_SERVERS.items():
+        servers[name] = bool(_models(url, timeout=1.5).get("models"))
+    return {"configured": DEFAULT_CONFIG.exists(), "phone_link": phone_link,
+            "claude_cli": shutil.which("claude") is not None, "servers": servers, **_audio_devices()}
+
+
+def _check_url(url: str) -> str:
+    u = urlparse(url)
+    if u.scheme not in ("http", "https") or not u.hostname:
+        raise ConfigError("That isn't a web address (it should look like http://localhost:1234/v1).")
+    if not _is_local_address(u.hostname):
+        raise ConfigError("The AI server has to be on this PC or your own network.")
+    return url.rstrip("/")
+
+
+def _models(url: str, timeout: float = 4.0) -> dict:
+    try:
+        r = httpx.get(_check_url(url) + "/models", timeout=timeout)
+        r.raise_for_status()
+        ids = [m.get("id") for m in r.json().get("data", []) if m.get("id")]
+        return {"models": sorted(set(ids))}
+    except ConfigError as e:
+        return {"error": str(e)}
+    except Exception as e:  # noqa: BLE001
+        return {"error": f"No answer from {url} ({type(e).__name__})."}
+
+
+def probe(url: str, model: str = "") -> dict:
+    """The server's models, and (with a model) whether it answers a one-word question, and how fast."""
+    out = _models(url)
+    if "error" in out or not model:
+        return out
+    try:
+        t0 = time.time()
+        r = httpx.post(_check_url(url) + "/chat/completions", timeout=60, json={
+            "model": model, "max_tokens": 8, "temperature": 0,
+            "messages": [{"role": "user", "content": "Reply with the single word: ready"}]})
+        r.raise_for_status()
+        text = r.json()["choices"][0]["message"].get("content") or ""
+        out.update(ok=True, seconds=round(time.time() - t0, 1), reply=text.strip()[:60])
+    except Exception as e:  # noqa: BLE001
+        out.update(ok=False, error=f"{model} didn't answer ({type(e).__name__}).")
+    return out
+
+
+def save(ans: dict) -> dict:
+    """Write the wizard's answers to config.toml."""
+    s = lambda k, d="": str(ans.get(k, d) or "").strip()  # noqa: E731
+    ch: dict = {
+        "assistant.name": s("name", "Jarvis") or "Jarvis",
+        "assistant.user_name": s("address"),
+        "assistant.home_location": s("location"),
+        "assistant.units": "metric" if s("units") == "metric" else "imperial",
+        "voice.input_device": s("input_device"),
+        "voice.output_device": s("output_device"),
+        "texts.enabled": bool(ans.get("texts_show")),
+        "texts.announce": bool(ans.get("texts_show")) and bool(ans.get("texts_announce")),
+    }
+    ai = s("ai")
+    if ai in ("local", "network"):
+        ch["llm.base_url"] = _check_url(s("url"))
+        ch["llm.model"] = s("model")
+        ch["llm.tunnel"] = None
+    elif ai == "ssh":
+        port = int(ans.get("local_port") or 11435)
+        ch["llm.tunnel"] = {"ssh_host": s("ssh_host"), "local_port": port,
+                            "remote_port": int(ans.get("remote_port") or 11434)}
+        ch["llm.base_url"] = f"http://localhost:{port}/v1"
+        ch["llm.model"] = s("model")
+    if ai == "claude" or ans.get("claude"):
+        ch["llm.claude.enabled"] = True
+        ch["llm.claude.prefer"] = "claude" if ai == "claude" else "local"
+    if ai == "ssh" and not s("ssh_host"):
+        raise ConfigError("Give the SSH host (a name from your ~/.ssh/config).")
+    if ai in ("local", "network", "ssh") and not s("model"):
+        raise ConfigError("Pick the model to use.")
+    res = config_editor.apply_changes(ch)
+    log.info("setup saved (%s)", ai or "no AI change")
+    return res

@@ -1,0 +1,331 @@
+// SETTINGS screen: config.toml as a form. Each section and setting comes from your config.toml plus the
+// documented ones in config.example.toml (with their notes). Saving changes only the lines that changed
+// (comments stay); the previous file is kept in data/config_backups. Secrets are never sent to this page:
+// it only knows whether each is set, and a blank secret box means "keep it".
+(() => {
+  const J = window.JARVIS;
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const nav = $("cfg-nav"), body = $("cfg-body"), status = $("cfg-status"), search = $("cfg-search");
+  const saveBtn = $("cfg-save"), discardBtn = $("cfg-discard"), rawBtn = $("cfg-raw-btn"), restartBtn = $("cfg-restart");
+
+  let snap = null, work = null, orig = "", schema = new Map(), current = null, rawMode = false, rawText = "";
+  let loaded = false;
+
+  const clone = (x) => JSON.parse(JSON.stringify(x));
+  const isObj = (v) => v && typeof v === "object" && !Array.isArray(v);
+  const isSecret = (v) => isObj(v) && v.$secret;
+  const isToml = (v) => isObj(v) && "$toml" in v;
+  const isTable = (v) => isObj(v) && !isSecret(v) && !isToml(v);
+  const isAot = (v) => Array.isArray(v) && v.length > 0 && v.every(isTable);
+  const SECRET_KEY = /(?:^|_)(?:key|token|password|passwd|secret|pat)$/i;
+  const keyIsSecret = (parts, k) => SECRET_KEY.test(k) || (parts.join(".") === "calendar.ics" && k === "url");
+
+  function getAt(parts, root = work) {
+    let d = root;
+    for (const p of parts) { if (!isObj(d) || !(p in d)) return undefined; d = d[p]; }
+    return d;
+  }
+  function ensureAt(parts) {
+    let d = work;
+    for (const p of parts) { if (!isObj(d[p]) || isSecret(d[p]) || isToml(d[p])) d[p] = {}; d = d[p]; }
+    return d;
+  }
+
+  // ---------------------------------------------------------------- sections
+  function sections() {
+    const out = new Map();
+    const add = (parts, array, present) => {
+      const key = parts.join(".");
+      const s = out.get(key) || { parts, key, array, present: false, help: "", optional: false, fields: [] };
+      s.present = s.present || present; s.array = s.array || array;
+      out.set(key, s);
+    };
+    // the documented ones first, in the example's order
+    for (const s of schema.values()) add(s.parts, s.array, getAt(s.parts) !== undefined);
+    // then anything else in config.toml
+    (function walk(d, parts) {
+      for (const [k, v] of Object.entries(d)) {
+        if (isTable(v)) { add([...parts, k], false, true); walk(v, [...parts, k]); }
+        else if (isAot(v)) add([...parts, k], true, true);
+      }
+    })(work, []);
+    if (Object.entries(work).some(([, v]) => !isTable(v) && !isAot(v))) add([], false, true);
+    for (const s of out.values()) {
+      const sc = schema.get(s.key);
+      if (sc) { s.help = sc.help; s.optional = sc.optional; s.fields = sc.fields; }
+      else s.optional = true;
+    }
+    return [...out.values()];
+  }
+
+  const title = (s) => (s.parts.length ? s.parts.join(" › ") : "general").toUpperCase();
+
+  function renderNav() {
+    const q = search.value.trim().toLowerCase();
+    const list = sections().filter((s) => !q || s.key.toLowerCase().includes(q) || (s.help || "").toLowerCase().includes(q)
+      || s.fields.some((f) => f.key.toLowerCase().includes(q) || (f.help || "").toLowerCase().includes(q)));
+    nav.innerHTML = list.map((s) => `<button class="cfg-nav-item${s.key === current ? " active" : ""}${s.present ? "" : " absent"}"
+        data-key="${esc(s.key)}" style="padding-left:${10 + Math.max(0, s.parts.length - 1) * 14}px"
+        title="${esc(s.present ? s.key || "settings outside any section" : "Not set up — click to see it and add it")}">
+        ${esc(s.parts.length ? s.parts[s.parts.length - 1] : "general")}${s.array ? " <i>[ ]</i>" : ""}${s.present ? "" : " <i>+</i>"}</button>`).join("")
+      || `<div class="cfg-empty">Nothing matches.</div>`;
+  }
+
+  // ---------------------------------------------------------------- fields
+  function kindOf(v) {
+    if (isSecret(v)) return "secret";
+    if (typeof v === "boolean") return "bool";
+    if (typeof v === "number") return Number.isInteger(v) ? "int" : "float";
+    if (typeof v === "string") return "str";
+    if (Array.isArray(v) && v.every((x) => typeof x === "string")) return "list";
+    return "toml";
+  }
+  function tomlOf(v) {
+    if (isToml(v)) return v.$toml;
+    const one = (x) => typeof x === "string" ? JSON.stringify(x) : Array.isArray(x) ? `[${x.map(one).join(", ")}]`
+      : isObj(x) ? `{ ${Object.entries(x).map(([k, y]) => `${/^[A-Za-z0-9_-]+$/.test(k) ? k : JSON.stringify(k)} = ${one(y)}`).join(", ")} }` : String(x);
+    return one(v);
+  }
+
+  function fieldHtml(id, key, v, help, opts = {}) {
+    const k = kindOf(v);
+    let input;
+    if (k === "bool") input = `<label class="cfg-switch"><input type="checkbox" data-f="${id}" ${v ? "checked" : ""}><span>${v ? "ON" : "OFF"}</span></label>`;
+    else if (k === "int" || k === "float") input = `<input class="cfg-in num" type="number" step="${k === "int" ? 1 : "any"}" data-f="${id}" value="${esc(v)}">`;
+    else if (k === "secret") input = `<input class="cfg-in" type="password" autocomplete="new-password" data-f="${id}" value="${esc(v.$new ?? "")}"
+        placeholder="${v.set ? "saved — type a new one to replace it" : "not set"}">${v.set && v.$new === undefined ? `<button class="cfg-link" data-clear="${id}" title="Remove the saved value">clear</button>` : ""}`;
+    else if (k === "str") input = `<input class="cfg-in" type="text" spellcheck="false" data-f="${id}" value="${esc(v)}">`;
+    else if (k === "list") input = `<textarea class="cfg-in" rows="${Math.min(8, Math.max(2, v.length + 1))}" spellcheck="false" data-f="${id}" placeholder="one per line">${esc(v.join("\n"))}</textarea>`;
+    else input = `<textarea class="cfg-in mono" rows="2" spellcheck="false" data-f="${id}" title="TOML value">${esc(tomlOf(v))}</textarea>`;
+    const ov = opts.override !== undefined ? `<div class="cfg-ov">Changed by voice to <b>${esc(opts.override)}</b>, which wins over this (data/user_settings.json).</div>` : "";
+    return `<div class="cfg-field">
+      <div class="cfg-key">${esc(key)}${k === "secret" ? ` <span class="cfg-tag">SECRET</span>` : ""}
+        ${opts.removable ? `<button class="cfg-x" data-rm="${id}" title="Remove this setting from config.toml">×</button>` : ""}</div>
+      <div class="cfg-val">${input}</div>
+      ${help ? `<div class="cfg-help">${esc(help)}</div>` : ""}${ov}</div>`;
+  }
+
+  function unsetHtml(id, f) {
+    return `<div class="cfg-field unset">
+      <div class="cfg-key">${esc(f.key)}</div>
+      <div class="cfg-val"><span class="cfg-def">${f.default === "" ? "(empty)" : esc(tomlOf(f.default))}</span>
+        <button class="cfg-link" data-set="${id}">set</button></div>
+      ${f.help ? `<div class="cfg-help">${esc(f.help)}</div>` : ""}</div>`;
+  }
+
+  // every input on screen maps to a place in `work`
+  let slots = [];
+  function slot(container, key, parts, schemaField) { slots.push({ container, key, parts, schemaField }); return slots.length - 1; }
+
+  function tableFields(container, sec, parts) {
+    const docs = new Map(sec.fields.map((f) => [f.key, f]));
+    const rows = [];
+    for (const [k, v] of Object.entries(container)) {
+      if (k === "$index" || isTable(v) || isAot(v)) continue;
+      const f = docs.get(k);
+      const ovKey = [...parts, k].join(".");
+      rows.push(fieldHtml(slot(container, k, parts, f), k, v, f?.help,
+        { removable: true, override: snap.overrides?.[ovKey] }));
+    }
+    for (const f of sec.fields) {
+      if (f.key in container || f.key.includes(".")) continue;
+      rows.push(unsetHtml(slot(container, f.key, parts, f), f));
+    }
+    rows.push(`<div class="cfg-add" data-add="${slot(container, null, parts, null)}">
+      <input class="cfg-in" placeholder="new setting name" data-addk>
+      <select class="cfg-in" data-addt><option value="str">text</option><option value="int">number</option>
+        <option value="bool">on / off</option><option value="list">list</option></select>
+      <button class="btn" data-addgo>ADD</button></div>`);
+    return rows.join("");
+  }
+
+  function renderBody() {
+    slots = [];
+    if (rawMode) {
+      body.innerHTML = `<div class="cfg-head"><h3>CONFIG.TOML</h3>
+        <p class="cfg-help">The whole file. Saved secrets appear as <code>"__KEEP:…__"</code> markers: leave them as they are
+        to keep the saved value, or replace one with a new value. Checked before it's saved.</p></div>
+        <textarea class="cfg-raw" id="cfg-raw" spellcheck="false">${esc(rawText)}</textarea>`;
+      $("cfg-raw").addEventListener("input", (e) => { rawText = e.target.value; dirty(); });
+      return;
+    }
+    const sec = sections().find((s) => s.key === current) || sections()[0];
+    if (!sec) { body.innerHTML = `<div class="cfg-empty">No settings.</div>`; return; }
+    current = sec.key;
+    const head = `<div class="cfg-head"><h3>${esc(title(sec))}</h3>${sec.help ? `<p class="cfg-help">${esc(sec.help)}</p>` : ""}</div>`;
+    const v = getAt(sec.parts);
+    if (v === undefined || (sec.array && Array.isArray(v) && !v.length)) {
+      body.innerHTML = head + `<div class="cfg-absent">Not in your config.toml.
+        <button class="btn primary" data-create>${sec.array ? "ADD ONE" : "ADD THIS SECTION"}</button></div>`
+        + (sec.fields.length ? `<div class="cfg-preview">${sec.fields.map((f) => unsetHtml(-1, f)).join("")}</div>` : "");
+      body.querySelector("[data-create]").onclick = () => { create(sec); };
+      return;
+    }
+    let html = head;
+    if (sec.array) {
+      html += v.map((item, n) => `<div class="cfg-item"><div class="cfg-item-head"><b>${esc(item.name || item.label || item.address || `#${n + 1}`)}</b>
+          <button class="cfg-link danger" data-rmitem="${n}">remove</button></div>${tableFields(item, sec, sec.parts)}</div>`).join("");
+      html += `<button class="btn" data-additem>+ ADD ANOTHER</button>`;
+    } else {
+      html += tableFields(v, sec, sec.parts);
+      if (sec.parts.length) html += `<div class="cfg-foot"><button class="cfg-link danger" data-rmsec>remove this section</button></div>`;
+    }
+    body.innerHTML = html;
+    wire(sec);
+  }
+
+  function blank(sec) {
+    const o = {};
+    for (const f of sec.fields) {
+      if (f.key.includes(".") || f.optional) continue;
+      o[f.key] = keyIsSecret(sec.parts, f.key) ? { $secret: true, set: false, $new: "" } : clone(f.default);
+    }
+    return o;
+  }
+  function create(sec) {
+    if (sec.array) {
+      const parent = ensureAt(sec.parts.slice(0, -1)), k = sec.parts[sec.parts.length - 1];
+      if (!Array.isArray(parent[k])) parent[k] = [];
+      parent[k].push(blank(sec));
+    } else {
+      const t = ensureAt(sec.parts);
+      Object.assign(t, { ...blank(sec), ...t });
+    }
+    changed();
+  }
+
+  function wire(sec) {
+    body.querySelectorAll("[data-f]").forEach((el) => {
+      const s = slots[+el.dataset.f];
+      const ev = el.type === "checkbox" ? "change" : "input";
+      el.addEventListener(ev, () => {
+        const old = s.container[s.key];
+        const k = kindOf(old);
+        if (k === "bool") { s.container[s.key] = el.checked; el.nextElementSibling.textContent = el.checked ? "ON" : "OFF"; }
+        else if (k === "int" || k === "float") { const n = el.value === "" ? 0 : Number(el.value); if (!Number.isNaN(n)) s.container[s.key] = k === "int" ? Math.trunc(n) : n; }
+        else if (k === "secret") { if (el.value) old.$new = el.value; else delete old.$new; }
+        else if (k === "str") s.container[s.key] = el.value;
+        else if (k === "list") s.container[s.key] = el.value.split("\n").map((x) => x.trim()).filter(Boolean);
+        else s.container[s.key] = { $toml: el.value };
+        dirty();
+      });
+    });
+    body.querySelectorAll("[data-clear]").forEach((b) => b.onclick = () => { const s = slots[+b.dataset.clear]; s.container[s.key].$new = ""; s.container[s.key].set = false; changed(); });
+    body.querySelectorAll("[data-rm]").forEach((b) => b.onclick = () => { const s = slots[+b.dataset.rm]; delete s.container[s.key]; changed(); });
+    body.querySelectorAll("[data-set]").forEach((b) => b.onclick = () => {
+      const s = slots[+b.dataset.set];
+      s.container[s.key] = keyIsSecret(s.parts, s.key) ? { $secret: true, set: false, $new: "" } : clone(s.schemaField.default);
+      changed();
+    });
+    body.querySelectorAll("[data-add]").forEach((row) => {
+      const s = slots[+row.dataset.add];
+      row.querySelector("[data-addgo]").onclick = () => {
+        const k = row.querySelector("[data-addk]").value.trim();
+        if (!k) return;
+        if (k in s.container) { flash(`"${k}" is already here.`); return; }
+        const t = row.querySelector("[data-addt]").value;
+        s.container[k] = keyIsSecret(s.parts, k) ? { $secret: true, set: false, $new: "" }
+          : { str: "", int: 0, bool: false, list: [] }[t];
+        changed();
+      };
+    });
+    body.querySelectorAll("[data-rmitem]").forEach((b) => b.onclick = () => {
+      const arr = getAt(sec.parts); arr.splice(+b.dataset.rmitem, 1);
+      if (!arr.length) { const parent = getAt(sec.parts.slice(0, -1)); delete parent[sec.parts[sec.parts.length - 1]]; }
+      changed();
+    });
+    const addItem = body.querySelector("[data-additem]");
+    if (addItem) addItem.onclick = () => { getAt(sec.parts).push(blank(sec)); changed(); };
+    const rmSec = body.querySelector("[data-rmsec]");
+    if (rmSec) rmSec.onclick = () => {
+      if (!confirm(`Remove the whole ${title(sec)} section from config.toml?`)) return;
+      const parent = getAt(sec.parts.slice(0, -1)); delete parent[sec.parts[sec.parts.length - 1]];
+      changed();
+    };
+  }
+
+  // ---------------------------------------------------------------- state
+  function isDirty() { return rawMode ? rawText !== snap.raw : JSON.stringify(work) !== orig; }
+  function dirty() {
+    const d = isDirty();
+    saveBtn.disabled = discardBtn.disabled = !d;
+    status.textContent = d ? "UNSAVED CHANGES" : snap.exists ? "" : "No config.toml yet: showing the example. Saving creates it.";
+    status.className = "cfg-status" + (d ? " warn" : "");
+  }
+  function changed() { renderNav(); renderBody(); dirty(); }
+  function flash(msg, cls = "") { status.textContent = msg; status.className = "cfg-status " + cls; }
+
+  function forServer(d) {
+    if (isSecret(d)) return d.$new !== undefined ? d.$new : { $keep: true };
+    if (Array.isArray(d)) return d.map(forServer);
+    if (isObj(d)) return Object.fromEntries(Object.entries(d).map(([k, v]) => [k, forServer(v)]));
+    return d;
+  }
+
+  async function load() {
+    try {
+      snap = await J.api("/api/config");
+    } catch (e) { body.innerHTML = `<div class="cfg-empty">Couldn't read the settings (${esc(e.message)}).</div>`; return; }
+    schema = new Map(snap.schema.sections.map((s) => [s.path, s]));
+    work = snap.data;
+    // array items remember their place, so a saved secret stays with its item when others are removed
+    (function mark(d) {
+      for (const v of Object.values(d)) {
+        if (isAot(v)) v.forEach((it, n) => { it.$index = n; mark(it); });
+        else if (isTable(v)) mark(v);
+      }
+    })(work);
+    orig = JSON.stringify(work);
+    rawText = snap.raw;
+    restartBtn.hidden = !snap.can_restart;
+    loaded = true;
+    renderNav(); renderBody(); dirty();
+  }
+
+  async function save() {
+    saveBtn.disabled = true;
+    flash("SAVING…");
+    try {
+      const r = await fetch("/api/config", {
+        method: "POST", headers: { "X-Jarvis-Token": J.token, "Content-Type": "application/json" },
+        body: JSON.stringify(rawMode ? { raw: rawText } : { data: forServer(work) }),
+      });
+      const res = await r.json();
+      if (!res.ok) { flash(res.error || "Couldn't save.", "bad"); saveBtn.disabled = false; return; }
+      await load();
+      flash(res.changed ? `${res.message}${res.backup ? ` Previous copy: data/config_backups/${res.backup}` : ""}` : res.message, "good");
+      if (res.changed && snap.can_restart) restartBtn.classList.add("primary");
+    } catch (e) { flash(`Couldn't save (${e.message}).`, "bad"); saveBtn.disabled = false; }
+  }
+
+  // ---------------------------------------------------------------- wiring
+  nav.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-key]");
+    if (!b) return;
+    current = b.dataset.key;
+    if (rawMode) toggleRaw();
+    renderNav(); renderBody();
+    body.scrollTop = 0;
+  });
+  search.addEventListener("input", renderNav);
+  saveBtn.onclick = save;
+  discardBtn.onclick = () => { if (confirm("Throw away the changes you haven't saved?")) load(); };
+  function toggleRaw() {
+    if (!rawMode && JSON.stringify(work) !== orig) { flash("Save or discard your form changes before editing the file.", "warn"); return; }
+    if (rawMode && rawText !== snap.raw) { flash("Save or discard your edits to the file first.", "warn"); return; }
+    rawMode = !rawMode;
+    rawBtn.classList.toggle("active", rawMode);
+    rawBtn.textContent = rawMode ? "FORM" : "EDIT FILE";
+    renderBody(); dirty();
+  }
+  rawBtn.onclick = toggleRaw;
+  restartBtn.onclick = async () => {
+    if (isDirty() && !confirm("You have unsaved changes. Restart anyway (they'll be lost)?")) return;
+    if (!confirm("Restart Jarvis now? He'll be back in about half a minute, and this page reloads by itself.")) return;
+    try { await J.api("/api/restart", {}); flash("RESTARTING… this page reloads when Jarvis is back.", "good"); }
+    catch (e) { flash(`Couldn't restart (${e.message}).`, "bad"); }
+  };
+  window.addEventListener("beforeunload", (e) => { if (loaded && isDirty()) { e.preventDefault(); e.returnValue = ""; } });
+  window.addEventListener("jarvis:view", (e) => { if (e.detail === "settings" && !loaded) load(); });
+})();

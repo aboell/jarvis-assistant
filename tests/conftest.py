@@ -1,0 +1,31 @@
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _home_history_sandbox(tmp_path, monkeypatch):
+    """No test may write Jarvis's real home history (data/home/history.db)."""
+    from jarvis.tools import home_history
+
+    monkeypatch.setattr(home_history, "DB_PATH", tmp_path / "history.db")
+    monkeypatch.setattr(home_history, "_recorder", None)
+    yield
+    if home_history._recorder is not None:
+        home_history._recorder.close()
+
+
+@pytest.fixture(autouse=True)
+def _texts_sandbox(tmp_path, monkeypatch):
+    """No test may read the real Phone Link message store (the user's texts)."""
+    from jarvis.tools import texts
+
+    monkeypatch.setattr(texts, "PHONE_LINK_ROOT", tmp_path / "no-phone-link")
+    monkeypatch.setattr(texts, "LISTENERS", [])
+
+
+@pytest.fixture(autouse=True)
+def _controls_sandbox(tmp_path, monkeypatch):
+    """No test may read or write the real saved HUD switches (data/controls.json)."""
+    from jarvis.web import hub
+
+    monkeypatch.setattr(hub, "CONTROLS_PATH", tmp_path / "controls.json")
+

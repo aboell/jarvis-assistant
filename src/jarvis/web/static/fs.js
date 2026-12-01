@@ -1,0 +1,446 @@
+/* Jarvis HUD — filesystem view: zoomable sunburst (Filelight/DaisyDisk style)
+   and squarified treemap (WinDirStat style). Read-only: names and sizes. */
+(() => {
+  "use strict";
+  const J = window.JARVIS;
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => J.esc(s), fmt = (n) => J.fmtBytes(n);
+
+  let chartType = "orbs";
+  let graph = null;          // FsOrbGraph instance (3D orbs view)
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let data = null;          // last scan result
+  let focus = null;         // d3 node currently zoomed
+  let scanning = null;      // {job, path, t0}
+  let rootsLoaded = false;
+  const tip = $("fs-tip");
+  const MAP_DEPTH = 10;      // levels kept in a map: enough for 8 orb levels below a folder you've flown into
+
+  // orb levels slider: how many rings of orbs show around the centre (remembered)
+  let levels = 3;
+  try { levels = Math.max(1, Math.min(8, parseInt(localStorage.getItem("jarvis.fs.levels"), 10) || 3)); } catch (_) {}
+  $("fs-levels").value = levels;
+  $("fs-levels-val").textContent = levels;
+  $("fs-levels").addEventListener("input", (e) => {
+    levels = +e.target.value;
+    $("fs-levels-val").textContent = levels;
+    try { localStorage.setItem("jarvis.fs.levels", String(levels)); } catch (_) {}
+    if (graph) graph.setLevels(levels);
+    volMode();
+  });
+
+  // ------------------------------------------------------------------ volumes
+  async function loadRoots() {
+    try {
+      const roots = await J.api("/api/fs/roots");
+      rootPaths = roots.filter((r) => !r.shortcut).map((r) => r.path);
+      $("roots").innerHTML = `<button class="root${data && data.root.path === "PC" ? " on" : ""}" data-path="PC" title="Every mapped drive and folder">
+          <span>THIS PC</span><small>all drives · instant</small></button>` + roots.map((r) => {
+        const pct = r.total ? (100 * r.used) / r.total : 0;
+        return `<button class="root" data-path="${esc(r.path)}" title="${esc(r.path)}">
+          <span>${esc(r.label)}${r.remote ? ' <span class="chip local" title="Network share: large scans are slow">NETWORK</span>' : ""}</span>
+          <small>${r.total ? `${fmt(r.free)} free / ${fmt(r.total)}` : esc(r.path)}</small>
+          ${r.total ? `<span class="bar"><i class="${pct > 85 ? "hot" : ""}" style="width:${pct}%"></i></span>` : ""}
+        </button>`;
+      }).join("");
+      // collapsed VOLUMES: one small chip per volume (dot = amber when nearly full), still clickable
+      $("roots-mini").innerHTML = `<div class="vol-chips"><button class="vchip" data-path="PC" title="Every mapped drive and folder">THIS PC</button>` +
+        roots.map((r) => {
+          const pct = r.total ? (100 * r.used) / r.total : 0;
+          return `<button class="vchip" data-path="${esc(r.path)}" title="${esc(r.path)}${r.total ? ` · ${fmt(r.free)} free of ${fmt(r.total)}` : ""}">` +
+            `${r.total ? `<i class="${pct > 85 ? "hot" : ""}"></i>` : ""}${esc(r.label)}${r.total ? `<small>${Math.round(pct)}%</small>` : ""}</button>`;
+        }).join("") + `</div><div class="vol-mode" id="vol-mode"></div>`;
+      document.querySelectorAll(".root, .vchip").forEach((b) => b.addEventListener("click", () => startScan(b.dataset.path)));
+      const cur = data ? data.root.path : null;
+      document.querySelectorAll(".vchip").forEach((b) => b.classList.toggle("on", b.dataset.path === cur));
+      volMode();
+      rootsLoaded = true;
+    } catch (e) { $("roots").innerHTML = `<div class="empty">Couldn't list volumes.</div>`; }
+  }
+  function volMode() {
+    const el = $("vol-mode");
+    if (el) el.textContent = `${chartType.toUpperCase()} VIEW${chartType === "orbs" ? ` · ${levels} LEVEL${levels === 1 ? "" : "S"}` : ""}`
+      + `${data ? " · " + (data.root.path === "PC" ? "THIS PC" : data.root.path) : ""}`;
+    $("levels-row").classList.toggle("off", chartType !== "orbs");
+    $("fs-levels").disabled = chartType !== "orbs";
+  }
+  const fsActive = () => $("view-fs").classList.contains("active");
+  window.addEventListener("jarvis:view", (e) => { if (e.detail === "fs") { if (!rootsLoaded) loadRoots(); if (data) render(); else startScan("PC"); } });
+  $("pathbox").addEventListener("submit", (e) => { e.preventDefault(); const p = $("path-input").value.trim(); if (p) startScan(p); });
+  document.querySelectorAll("#fs-mode button").forEach((b) => b.addEventListener("click", () => {
+    if (b.dataset.chart === "rescan") { if (data) startScan(data.root.path, data.root.path !== "PC"); return; }
+    chartType = b.dataset.chart;
+    document.querySelectorAll("#fs-mode button").forEach((x) => x.classList.toggle("on", x === b));
+    volMode();
+    if (data) render();
+  }));
+
+  // ------------------------------------------------------------------ scanning
+  function status(html) { $("fs-status").innerHTML = html; $("fs-status").style.display = html ? "grid" : "none"; }
+  let req = 0;               // newest request wins
+  let pendingRetry = null;
+  function show(result) {
+    data = result; focus = null; status("");
+    volMode();
+    if (fsActive()) render();
+  }
+  async function startScan(path, refresh = false) {
+    const my = ++req;
+    clearTimeout(pendingRetry);
+    $("path-input").value = path === "PC" ? "" : path;
+    document.querySelectorAll(".root, .vchip").forEach((b) => b.classList.toggle("on", b.dataset.path === path));
+    d3.select("#fs-chart svg").remove();
+    if (graph) graph.cv.style.display = "none";
+    const deep = $("deep-toggle").checked;
+    try {
+      const r = await fetch("/api/fs/scan", {
+        method: "POST", headers: { "X-Jarvis-Token": J.token, "Content-Type": "application/json" },
+        body: JSON.stringify({ path, deep, refresh, depth: MAP_DEPTH }),
+      });
+      const body = await r.json();
+      if (my !== req) return;
+      if (body.result) { scanning = null; show(body.result); return; }     // instant, from the file index
+      if (body.pending) {
+        status(`<div><div class="spinner"></div><div class="big">MEASURING</div>Jarvis is adding up the file index — a few seconds after a start…</div>`);
+        pendingRetry = setTimeout(() => { if (my === req) startScan(path); }, 1500);
+        return;
+      }
+      if (!r.ok) { status(`<div><div class="big">ACCESS DENIED</div>${esc(body.error || r.status)}</div>`); return; }
+      const { job } = body;
+      scanning = { job, path, t0: Date.now() };
+      pollScan();
+    } catch (e) { status(`<div><div class="big">ERROR</div>${esc(e.message)}</div>`); }
+  }
+  async function pollScan() {
+    if (!scanning) return;
+    const s = scanning;
+    const r = await J.api(`/api/fs/scan/${s.job}`).catch(() => null);
+    if (!r || scanning !== s) return;
+    if (r.status === "running") {
+      const secs = ((Date.now() - s.t0) / 1000).toFixed(0);
+      status(`<div><div class="spinner"></div><div class="big">MAPPING</div>${esc(s.path)}<br><span style="font-family:var(--mono)">${secs}s</span></div>`);
+      setTimeout(pollScan, 700);
+      return;
+    }
+    scanning = null;
+    if (r.status === "error") { status(`<div><div class="big">ERROR</div>${esc(r.error)}</div>`); return; }
+    show(r.result);
+  }
+  window.addEventListener("jarvis:fs_scan", () => { if (scanning) pollScan(); });
+
+  // ------------------------------------------------------------------ going up past the loaded map
+  let rootPaths = [];          // the allowed folders/drives (from /api/fs/roots)
+  const normP = (p) => (p || "").toLowerCase().replace(/[\\/]+$/, "");
+  // the folder above a map's top, or "PC" (the overview) once we're at an allowed root / drive
+  function pathAbove(path) {
+    if (!path || path === "PC") return null;
+    const p = normP(path);
+    if (rootPaths.some((r) => normP(r) === p) || /^[a-z]:$/.test(p)) return "PC";
+    const i = path.replace(/[\\/]+$/, "").lastIndexOf("\\");
+    if (i < 0) return "PC";
+    let up = path.slice(0, i);
+    if (/^[A-Za-z]:$/.test(up)) up += "\\";
+    const inside = rootPaths.some((r) => normP(up) === normP(r) || normP(up).startsWith(normP(r) + "\\"));
+    return inside ? up : "PC";
+  }
+  function goUp() {
+    const top = data && data.root;
+    if (!top) return;
+    const target = focus && focus.parent ? null : pathAbove(top.path);
+    if (focus && focus.parent) zoomTo(focus.parent); else if (target) startScan(target);
+  }
+
+  // ------------------------------------------------------------------ file preview
+  const isFile = (x) => x && x.file && !x.other;
+  let pvReq = 0;
+  function closePreview() {
+    pvReq++;
+    const pv = $("fs-preview");
+    pv.hidden = true;
+    $("pv-body").innerHTML = "";               // stops a playing clip
+  }
+  async function preview(x) {
+    const my = ++pvReq, pv = $("fs-preview"), body = $("pv-body");
+    pv.hidden = false;
+    $("pv-name").textContent = x.name;
+    $("pv-meta").textContent = fmt(x.size || 0);
+    body.innerHTML = `<div class="pv-wait"><div class="spinner"></div>LOADING PREVIEW</div>`;
+    const q = `path=${encodeURIComponent(x.path)}&token=${encodeURIComponent(J.token)}`;
+    let info;
+    try {
+      const r = await fetch(`/api/fs/preview?${q}`, { headers: { "X-Jarvis-Token": J.token } });
+      if (!r.ok) throw new Error(await r.text());
+      info = await r.json();
+    } catch (e) { if (my === pvReq) body.innerHTML = `<div class="pv-wait">${esc(e.message)}</div>`; return; }
+    if (my !== pvReq) return;
+    const when = new Date(info.mtime * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+    $("pv-meta").textContent = `${fmt(info.size)} · modified ${when}`;
+    const fail = (what) => { if (my === pvReq) body.innerHTML = `<div class="pv-wait">Couldn't load the ${what}.</div>`; };
+    if (info.kind === "image") {
+      const img = new Image();
+      img.alt = info.name; img.className = "pv-img";
+      img.onload = () => { if (my === pvReq) { body.innerHTML = ""; body.appendChild(img); } };
+      img.onerror = () => { if (my === pvReq) body.innerHTML = `<div class="pv-wait">Couldn't display this image — the file may be damaged or not really a ${esc((info.name.split(".").pop() || "").toUpperCase())}.</div>`; };
+      img.src = `/api/fs/image?${q}`;
+    } else if (info.kind === "video") {
+      body.innerHTML = `<div class="pv-wait"><div class="spinner"></div>CUTTING A ${5}-SECOND CLIP</div>`;
+      const v = document.createElement("video");
+      Object.assign(v, { muted: true, autoplay: true, loop: true, controls: true, playsInline: true });
+      v.className = "pv-video";
+      v.oncanplay = () => { if (my === pvReq && !v.isConnected) { body.innerHTML = ""; body.appendChild(v); v.play().catch(() => {}); } };
+      v.onerror = () => fail("video clip");
+      v.src = `/api/fs/clip?${q}`;
+    } else if (info.kind === "text") {
+      const pre = document.createElement("pre");
+      pre.className = "pv-text";
+      pre.textContent = info.text + (info.truncated ? "\n\n… (preview shows the start of the file)" : "");
+      body.innerHTML = ""; body.appendChild(pre);
+    } else {
+      body.innerHTML = `<div class="pv-wait">${esc(info.reason || "No preview for this file.")}</div>`;
+    }
+  }
+  $("pv-close").addEventListener("click", closePreview);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !$("fs-preview").hidden) { e.stopImmediatePropagation(); closePreview(); }
+  }, true);
+  J.fsPreview = preview;
+
+  // ------------------------------------------------------------------ shared
+  function hierarchy() {
+    return d3.hierarchy(data.root, (d) => d.children && d.children.length ? d.children : null)
+      .sum((d) => (d.children && d.children.length ? 0 : Math.max(0, d.size || 0)))
+      .sort((a, b) => b.value - a.value);
+  }
+  // colour by top-level branch; files muted, "smaller items" dim
+  let palette;
+  function colorFor(d) {
+    if (d.depth === 0) return "rgba(53,227,255,0.15)";
+    let top = d; while (top.depth > 1) top = top.parent;
+    const base = d3.color(palette(top.data.name));
+    if (d.data.other) return "rgba(110,140,160,0.35)";
+    const k = Math.min(0.85, (d.depth - 1) * 0.22);
+    const c = d3.interpolateRgb(base, "#02060c")(k);
+    return d.data.file ? d3.interpolateRgb(c, "#6f8ea5")(0.45) : c;
+  }
+  function makePalette(root) {
+    const names = (root.children || []).map((c) => c.data.name);
+    const hues = d3.quantize((t) => d3.interpolateRgbBasis(["#35e3ff", "#3dffb0", "#ffb547", "#ff7a8a", "#9d8bff", "#4aa8ff"])(t), Math.max(names.length, 2));
+    palette = d3.scaleOrdinal(names, hues);
+  }
+  function showTip(e, d) {
+    const total = (focus || d).ancestors().pop().value || 1;
+    const parent = d.parent ? d.parent.value : d.value;
+    tip.innerHTML = `<b>${esc(d.data.name)}</b><span>${fmt(d.value)} · ${(100 * d.value / parent).toFixed(1)}% of parent · ${(100 * d.value / total).toFixed(1)}% of scan</span>`;
+    tip.style.display = "block";
+    tip.style.left = `${Math.min(window.innerWidth - 380, e.clientX + 14)}px`;
+    tip.style.top = `${e.clientY + 14}px`;
+    inspect(d);
+  }
+  function hideTip() { tip.style.display = "none"; }
+  function inspect(d) {
+    const x = d.data;
+    $("fs-detail").innerHTML = `<div class="nm">${esc(x.name)}</div>
+      <div class="kv" style="margin-top:8px">
+        <dt>SIZE</dt><dd>${fmt(d.value)}</dd>
+        ${x.files != null ? `<dt>FILES</dt><dd>${x.files.toLocaleString()}</dd>` : ""}
+        ${x.dirs != null ? `<dt>FOLDERS</dt><dd>${x.dirs.toLocaleString()}</dd>` : ""}
+        <dt>TYPE</dt><dd>${x.other ? "grouped small items" : x.file ? "file" : x.collapsed ? "folder (click to map deeper)" : "folder"}</dd>
+      </div><div class="pth">${esc(x.path)}</div>`;
+    // collapsed INSPECTOR: name, size and counts on one line
+    const counts = [x.files != null ? `${x.files.toLocaleString()} files` : "", x.dirs != null ? `${x.dirs.toLocaleString()} folders` : ""].filter(Boolean);
+    $("insp-mini").innerHTML = `<div class="nm" title="${esc(x.path)}">${x.file ? "▫" : "▸"} ${esc(x.name)}</div>` +
+      `<small>${fmt(d.value)}${counts.length ? " · " + counts.join(" · ") : ""}</small>`;
+  }
+  function list(node) {
+    const kids = (node.children || []).slice(0, 14);
+    const max = kids.length ? kids[0].value : 1;
+    $("toplist").innerHTML = `<div class="legend" style="letter-spacing:.2em;margin-bottom:4px">LARGEST IN ${esc(node.data.name.toUpperCase())}</div>` +
+      kids.map((k, i) => `<div class="row" data-i="${i}"><span class="n">${k.data.file ? "▫" : "▸"} ${esc(k.data.name)}</span><span class="s">${fmt(k.value)}</span><span class="b" style="width:${(100 * k.value / max).toFixed(1)}%;background:${colorFor(k)}"></span></div>`).join("");
+    $("toplist").querySelectorAll(".row").forEach((r) => r.addEventListener("click", () => {
+      const k = kids[+r.dataset.i];
+      if (k.children) zoomTo(k); else if (k.data.collapsed) startScan(k.data.path);
+      else { inspect(k); if (isFile(k.data)) preview(k.data); }
+    }));
+  }
+  function crumbs(node) {
+    const chain = node.ancestors().reverse();
+    const canUp = !!node.parent || !!pathAbove(chain[0].data.path);
+    $("crumbs").innerHTML = (canUp ? `<button class="up" title="Up one level">▲ UP</button>` : "") +
+      chain.map((n, i) => `${i ? "<span>›</span>" : ""}<button data-i="${i}">${esc(n.data.name)}</button>`).join("");
+    $("crumbs").querySelectorAll("button[data-i]").forEach((b) => b.addEventListener("click", () => zoomTo(chain[+b.dataset.i])));
+    const up = $("crumbs").querySelector("button.up");
+    if (up) up.addEventListener("click", goUp);
+    const meta = [];
+    meta.push(`${fmt(node.value)}`);
+    if (data.partial) meta.push(`<span class="badge">PARTIAL · TIME LIMIT</span>`);
+    if (data.indexed) {
+      const mins = Math.max(0, Math.round((Date.now() / 1000 - data.scanned_at) / 60));
+      const age = mins < 60 ? `${mins} min` : mins < 2880 ? `${Math.round(mins / 60)} h` : `${Math.round(mins / 1440)} d`;
+      meta.push(`${data.entries.toLocaleString()} entries · from index, ${age} old`);
+    } else meta.push(`${data.entries.toLocaleString()} entries · ${data.seconds}s${data.cached ? " · cached" : ""}`);
+    $("fs-meta").innerHTML = meta.join(" &nbsp; ");
+  }
+  let zoomTo = () => {};
+
+  // ------------------------------------------------------------------ render
+  function render() {
+    if (!data) return;
+    d3.select("#fs-chart svg").remove();
+    const root = hierarchy();
+    makePalette(root);
+    if (chartType === "orbs" && window.FsOrbGraph) {
+      if (!graph) {
+        graph = new window.FsOrbGraph($("fs-chart"), {
+          colorFor, reduced, levels,
+          onHover: (n, e) => showTip(e, n),
+          onLeave: hideTip,
+          onFocus: (n) => { focus = n; crumbs(n); list(n); inspect(n); },
+          onOpenCollapsed: (n) => startScan(n.data.path),
+          onFile: (n) => preview(n.data),
+          canUp: (n) => !!pathAbove(n.data.path),
+          onUp: () => goUp(),
+        });
+      }
+      graph.cv.style.display = "block";
+      zoomTo = (n) => graph.setFocus(n);
+      graph.setFocus(root);
+      return;
+    }
+    if (graph) graph.cv.style.display = "none";
+    if (chartType === "sunburst") sunburst(root); else treemap(root);
+  }
+
+  function sunburst(root) {
+    const box = $("fs-chart").getBoundingClientRect();
+    const size = Math.max(200, Math.min(box.width, box.height));
+    const radius = size / 8.6;   // 4 visible rings (+ tick decoration) fit inside the panel
+    d3.partition().size([2 * Math.PI, root.height + 1])(root);
+    root.each((d) => (d.current = d));
+    const arc = d3.arc()
+      .startAngle((d) => d.x0).endAngle((d) => d.x1)
+      .padAngle((d) => Math.min((d.x1 - d.x0) / 2, 0.004)).padRadius(radius * 1.5)
+      .innerRadius((d) => d.y0 * radius).outerRadius((d) => Math.max(d.y0 * radius, d.y1 * radius - 1.5));
+    const svg = d3.select("#fs-chart").append("svg")
+      .attr("viewBox", [-box.width / 2, -box.height / 2, box.width, box.height]);
+    // decorative HUD rings
+    const deco = svg.append("g").attr("pointer-events", "none");
+    [1, 2, 3, 4].forEach((k) => deco.append("circle").attr("r", radius * k).attr("fill", "none")
+      .attr("stroke", "rgba(53,227,255,.07)").attr("stroke-dasharray", k % 2 ? "2 6" : null));
+    const g = svg.append("g");
+    const visible = (d) => d.y1 <= 4 && d.y0 >= 1 && d.x1 > d.x0;
+    const labelVisible = (d) => d.y1 <= 4 && d.y0 >= 1 && (d.y1 - d.y0) * (d.x1 - d.x0) > 0.05;
+    const labelTransform = (d) => {
+      const x = (((d.x0 + d.x1) / 2) * 180) / Math.PI, y = ((d.y0 + d.y1) / 2) * radius;
+      return `rotate(${x - 90}) translate(${y},0) rotate(${x < 180 ? 0 : 180})`;
+    };
+    const path = g.append("g").selectAll("path").data(root.descendants().slice(1)).join("path")
+      .attr("fill", (d) => colorFor(d))
+      .attr("fill-opacity", (d) => (visible(d.current) ? (d.children ? 0.9 : 0.72) : 0))
+      .attr("stroke", "#02060c").attr("stroke-width", 0.6)
+      .attr("pointer-events", (d) => (visible(d.current) ? "auto" : "none"))
+      .attr("d", (d) => arc(d.current))
+      .style("cursor", (d) => (d.children || d.data.collapsed ? "pointer" : "default"))
+      .on("mousemove", showTip).on("mouseleave", hideTip)
+      .on("click", (e, d) => { if (d.children) clicked(e, d); else if (d.data.collapsed) startScan(d.data.path); else if (isFile(d.data)) preview(d.data); });
+    const label = g.append("g").attr("pointer-events", "none").attr("text-anchor", "middle")
+      .style("user-select", "none").style("font-size", "10.5px").style("fill", "#e9fbff")
+      .selectAll("text").data(root.descendants().slice(1)).join("text")
+      .attr("dy", "0.35em").attr("fill-opacity", (d) => +labelVisible(d.current))
+      .attr("transform", (d) => labelTransform(d.current))
+      .text((d) => { const n = d.data.name; return n.length > 16 ? n.slice(0, 15) + "…" : n; });
+    // center: zoom out + readout
+    const center = svg.append("g").style("cursor", "pointer").on("click", (e) => {
+      if (focus && focus.parent) clicked(e, focus.parent); else goUp();      // top of this map: load the folder above
+    });
+    center.append("circle").attr("r", radius * 0.97).attr("fill", "rgba(6,18,30,.85)").attr("stroke", "rgba(53,227,255,.55)").attr("stroke-width", 1.5);
+    const cName = center.append("text").attr("text-anchor", "middle").attr("dy", "-0.4em").style("fill", "#fff").style("font-size", "13px");
+    const cSize = center.append("text").attr("text-anchor", "middle").attr("dy", "1.1em").style("fill", "var(--cyan)").style("font-family", "var(--mono)").style("font-size", "15px");
+    const cHint = center.append("text").attr("text-anchor", "middle").attr("dy", "2.9em").style("fill", "var(--dim)").style("font-size", "9px").style("letter-spacing", ".2em");
+    function setCenter(p) {
+      const n = p.data.name; cName.text(n.length > 22 ? n.slice(0, 21) + "…" : n);
+      cSize.text(fmt(p.value)); cHint.text(p.parent || pathAbove(p.data.path) ? "▲ ZOOM OUT" : "THIS PC");
+    }
+    function clicked(event, p) {
+      focus = p;
+      setCenter(p); crumbs(p); list(p); inspect(p);
+      root.each((d) => (d.target = {
+        x0: Math.max(0, Math.min(1, (d.x0 - p.x0) / (p.x1 - p.x0))) * 2 * Math.PI,
+        x1: Math.max(0, Math.min(1, (d.x1 - p.x0) / (p.x1 - p.x0))) * 2 * Math.PI,
+        y0: Math.max(0, d.y0 - p.depth), y1: Math.max(0, d.y1 - p.depth),
+      }));
+      const t = svg.transition().duration(event && event.altKey ? 2500 : 650);
+      path.transition(t).tween("data", (d) => { const i = d3.interpolate(d.current, d.target); return (tt) => (d.current = i(tt)); })
+        .filter(function (d) { return +this.getAttribute("fill-opacity") || visible(d.target); })
+        .attr("fill-opacity", (d) => (visible(d.target) ? (d.children ? 0.9 : 0.72) : 0))
+        .attr("pointer-events", (d) => (visible(d.target) ? "auto" : "none"))
+        .attrTween("d", (d) => () => arc(d.current));
+      label.filter(function (d) { return +this.getAttribute("fill-opacity") || labelVisible(d.target); }).transition(t)
+        .attr("fill-opacity", (d) => +labelVisible(d.target))
+        .attrTween("transform", (d) => () => labelTransform(d.current));
+    }
+    zoomTo = (n) => clicked(null, n);
+    focus = root; setCenter(root); crumbs(root); list(root); inspect(root);
+  }
+
+  function treemap(fullRoot) {
+    const box = $("fs-chart").getBoundingClientRect();
+    const svg = d3.select("#fs-chart").append("svg").attr("viewBox", [0, 0, box.width, box.height]);
+    function draw(node) {
+      svg.selectAll("*").remove();
+      focus = node; crumbs(node); list(node); inspect(node);
+      const sub = d3.hierarchy(node.data, (d) => d.children && d.children.length ? d.children : null)
+        .sum((d) => (d.children && d.children.length ? 0 : Math.max(0, d.size || 0)))
+        .sort((a, b) => b.value - a.value);
+      d3.treemap().tile(d3.treemapSquarify.ratio(1.2)).size([box.width, box.height])
+        .paddingOuter(3).paddingTop((d) => (d.depth < 2 && d.children ? 16 : 1)).paddingInner(1).round(true)(sub);
+      // map sub-nodes back to the full tree so colours/zoom stay consistent
+      const byPath = new Map(); fullRoot.each((d) => byPath.set(d.data.path + "|" + d.data.name, d));
+      const real = (d) => byPath.get(d.data.path + "|" + d.data.name) || d;
+      const cell = svg.selectAll("g").data(sub.descendants().filter((d) => d.depth <= 3)).join("g")
+        .attr("transform", (d) => `translate(${d.x0},${d.y0})`);
+      cell.append("rect")
+        .attr("width", (d) => Math.max(0, d.x1 - d.x0)).attr("height", (d) => Math.max(0, d.y1 - d.y0))
+        .attr("fill", (d) => (d.depth === 0 ? "rgba(6,18,30,.6)" : colorFor(real(d))))
+        .attr("fill-opacity", (d) => (d.children ? 0.25 : 0.8))
+        .attr("stroke", (d) => (d.depth === 1 ? "rgba(53,227,255,.5)" : "rgba(2,6,12,.9)"))
+        .style("cursor", (d) => (d.depth > 0 && (d.children || d.data.collapsed) ? "pointer" : "default"))
+        .on("mousemove", (e, d) => showTip(e, real(d))).on("mouseleave", hideTip)
+        .on("click", (e, d) => {
+          e.stopPropagation();
+          if (isFile(d.data) && !d.children) { preview(d.data); return; }   // a file: preview it
+          let t = d; while (t.depth > 1) t = t.parent;      // zoom one level at a time
+          const r = real(t);
+          if (t.depth === 1 && r.children) draw(r);
+          else if (t.data.collapsed) startScan(t.data.path);
+        });
+      cell.filter((d) => d.depth > 0 && d.x1 - d.x0 > 46 && (d.children ? d.depth < 2 : d.y1 - d.y0 > 16))
+        .append("text").attr("x", 4).attr("y", 12).style("font-size", "10.5px").style("fill", "#eafcff").style("pointer-events", "none")
+        .text((d) => { const w = Math.floor((d.x1 - d.x0 - 8) / 6.2); const n = `${d.data.name} · ${fmt(d.value)}`; return n.length > w ? n.slice(0, Math.max(0, w - 1)) + "…" : n; });
+    }
+    zoomTo = (n) => draw(n);
+    draw(focus && focus.ancestors().pop() === fullRoot ? focus : fullRoot);
+  }
+
+  // Jarvis is working with files (search, file details, "show me my files"): switch here and map that folder
+  J.fsShow = (path) => {
+    if (!fsActive()) document.querySelector('.tab[data-view="fs"]').click();
+    if (path && (!data || data.root.path !== path)) startScan(path);
+  };
+
+  // deep link: #fs=<path> opens the filesystem view and maps that folder
+  function fromHash() {
+    const m = decodeURIComponent(location.hash || "").match(/^#fs(?:=([^|]+))?(?:\|(orbs|sunburst|treemap))?$/);
+    if (!m) return;
+    document.querySelector('.tab[data-view="fs"]').click();
+    if (m[2]) document.querySelector(`#fs-mode button[data-chart="${m[2]}"]`).click();
+    if (m[1]) startScan(m[1]);
+  }
+  window.addEventListener("hashchange", fromHash);
+  // fetch the whole-PC map at page load so it's on screen the moment the tab opens
+  setTimeout(() => { loadRoots(); if (!/^#fs=/.test(decodeURIComponent(location.hash || ""))) startScan("PC"); fromHash(); }, 0);
+
+  // flat charts are redrawn on resize; the orb view resizes itself (and keeps its focus)
+  new ResizeObserver(() => {
+    if (data && chartType !== "orbs" && document.getElementById("view-fs").classList.contains("active")) render();
+  }).observe($("fs-chart"));
+})();

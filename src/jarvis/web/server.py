@@ -1,0 +1,602 @@
+"""aiohttp server for the Jarvis HUD. Binds to 127.0.0.1 only.
+
+Security: every API call and the WebSocket must carry the per-launch token
+that is embedded in the page. Other websites open in the same browser can't
+read that page (same-origin policy), so they can't drive Jarvis. The WebSocket
+also checks the Origin header.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+import secrets
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+from aiohttp import WSMsgType, web
+
+from . import fs, preview
+from .fsmap import PC, FsMap
+from .hub import Controller, Hub
+
+log = logging.getLogger(__name__)
+STATIC = Path(__file__).parent / "static"
+
+
+class WebServer:
+    def __init__(self, cfg, hub: Hub, ctl: Controller, host: str = "127.0.0.1", port: int = 8765):
+        self.cfg, self.hub, self.ctl = cfg, hub, ctl
+        self.host, self.port = host, port
+        self.token = secrets.token_urlsafe(24)
+        # Identifies this run (not secret). An open HUD page compares it via /alive and
+        # reloads itself after a restart, since the restart also changed the token.
+        self.launch = secrets.token_hex(6)
+        self.scan_jobs: dict[str, dict] = {}
+        self._runner = None
+        self._thread: threading.Thread | None = None
+        self.ready = threading.Event()
+        self.extra_status = {}  # filled by the session (e.g. calendar/weather helpers)
+        self.status_wired = False   # set once the session has filled extra_status
+        fs.set_allowed(cfg.filesystem_allowed)
+        # instant maps from the file index (summed in the background)
+        self.fsmap = FsMap(str(cfg.db_path.parent / "file_index.db"), fs._allowed)
+        self.fsmap.start()
+        try:   # let Jarvis's file tools drive the HUD's FILESYSTEM view
+            from ..tools import files as file_tools
+
+            file_tools.map_provider = self.fsmap.tree
+            file_tools.view_listeners.append(lambda p: hub.publish({"type": "fs_show", "path": p}))
+        except ImportError:
+            pass
+        try:   # maps from find_nearby / traffic_report / show_map appear in the HUD log
+            from ..tools.explore import MAPS
+
+            MAPS.listeners.append(lambda m: hub.publish({"type": "map", **m}))
+        except ImportError:
+            pass
+        try:   # VIP list / focus mode changes and the briefing hints reach the HUD as they happen
+            from ..tools import briefing, focus
+
+            focus.LISTENERS.append(hub.publish)
+            briefing.LISTENERS.append(hub.publish)
+        except ImportError:
+            pass
+        try:   # new texts: the TEXT MESSAGES panel reloads
+            from ..tools import texts
+
+            texts.LISTENERS.append(hub.publish)
+        except ImportError:
+            pass
+        try:   # "show home status": the HUD switches to the HOME screen
+            from ..tools import home_view
+
+            home_view.VIEW_LISTENERS.append(lambda: hub.publish({"type": "home_show"}))
+        except ImportError:
+            pass
+        try:   # "SyncBack: Movie sync finished." when a run Jarvis started ends
+            from ..tools import syncback
+
+            syncback.LISTENERS.append(lambda text, ok: hub.publish({"type": "notice", "text": text}))
+        except ImportError:
+            pass
+
+    @property
+    def url(self) -> str:
+        return f"http://{self.host}:{self.port}/"
+
+    # ------------------------------------------------------------ lifecycle
+    def start(self) -> None:
+        self._thread = threading.Thread(target=self._run, daemon=True, name="web")
+        self._thread.start()
+        self.ready.wait(10)
+        try:   # read every home device in the background, so the HOME screen opens with a ready snapshot
+            from ..tools import home_history, home_view
+
+            hconf = (getattr(self.cfg, "raw", {}) or {}).get("home", {})
+            if hconf.get("devices") and (hconf.get("history") or {}).get("enabled", True):
+                try:   # keep what the HOME screen sees: graphs, and "how long was the TV on today"
+                    home_history.start(self.cfg.assistant.home_location, self.cfg.assistant.units)
+                except Exception:
+                    log.warning("home history couldn't start", exc_info=True)
+            home_view.keep_warm(self._home)
+        except ImportError:
+            pass
+
+    def _run(self) -> None:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        self.hub.loop = loop
+        app = web.Application(middlewares=[self._auth])
+        app.add_routes([
+            web.get("/", self.index),
+            web.get("/ws", self.ws),
+            web.get("/alive", self.alive),
+            web.get("/api/state", self.state),
+            web.post("/api/settings", self.settings),
+            web.post("/api/message", self.message),
+            web.post("/api/talk", self.talk),
+            web.post("/api/stop", self.stop_speaking),
+            web.post("/api/presence", self.presence),
+            web.post("/api/confirm", self.confirm),
+            web.get("/api/telemetry", self.telemetry),
+            web.get("/api/backends", self.backends),
+            web.get("/api/agenda", self.agenda),
+            web.get("/api/weather", self.weather),
+            web.get("/api/map/{id}.png", self.map_png),
+            web.get("/api/vips", self.vips_get),
+            web.get("/api/texts", self.texts_get),
+            web.post("/api/vips", self.vips_post),
+            web.post("/api/focus", self.focus_post),
+            web.get("/api/hints", self.hints),
+            web.get("/api/home", self.home_get),
+            web.post("/api/home/control", self.home_control),
+            web.get("/api/home/camera", self.home_camera),
+            web.get("/api/home/history", self.home_history),
+            web.get("/api/fs/roots", self.fs_roots),
+            web.post("/api/fs/scan", self.fs_scan),
+            web.get("/api/fs/scan/{job}", self.fs_job),
+            web.get("/api/fs/preview", self.fs_preview),
+            web.get("/api/fs/image", self.fs_image),
+            web.get("/api/fs/clip", self.fs_clip),
+            web.get("/api/config", self.config_get),
+            web.post("/api/config", self.config_post),
+            web.post("/api/restart", self.restart_post),
+            web.get("/api/setup", self.setup_get),
+            web.post("/api/setup/probe", self.setup_probe),
+            web.post("/api/setup", self.setup_post),
+            web.static("/static", STATIC),
+        ])
+        self._runner = web.AppRunner(app, access_log=None)
+        loop.run_until_complete(self._runner.setup())
+        site = web.TCPSite(self._runner, self.host, self.port)
+        loop.run_until_complete(site.start())
+        self.ready.set()
+        log.info("Web UI at %s", self.url)
+        loop.run_forever()
+
+    def stop(self) -> None:
+        loop = self.hub.loop
+        if loop and self._runner:
+            asyncio.run_coroutine_threadsafe(self._runner.cleanup(), loop)
+
+    # ------------------------------------------------------------ security
+    @web.middleware
+    async def _auth(self, request: web.Request, handler):
+        p = request.path
+        if p == "/alive":
+            return await handler(request)
+        if p == "/" or p.startswith("/static/"):
+            resp = await handler(request)
+            if p.startswith("/static/"):
+                # always revalidate, so an update to the HUD's scripts/styles shows on the next reload
+                resp.headers["Cache-Control"] = "no-cache"
+            return resp
+        tok = request.headers.get("X-Jarvis-Token") or request.query.get("token")
+        if not tok or not secrets.compare_digest(tok, self.token):
+            return web.json_response({"error": "forbidden"}, status=403)
+        return await handler(request)
+
+    def _origin_ok(self, request: web.Request) -> bool:
+        origin = request.headers.get("Origin")
+        return origin in (None, f"http://{self.host}:{self.port}", f"http://localhost:{self.port}")
+
+    # ------------------------------------------------------------ pages
+    async def index(self, request):
+        html = (STATIC / "index.html").read_text(encoding="utf-8")
+        html = html.replace("__JARVIS_TOKEN__", self.token).replace("__JARVIS_NAME__", self.cfg.assistant.name)
+        html = html.replace("__JARVIS_LAUNCH__", self.launch)
+        # stamp script/style URLs with their file's change time: a changed file is never served from cache
+        html = re.sub(r'(/static/[\w./-]+\.(?:js|css))"',
+                      lambda m: f'{m.group(1)}?v={int((STATIC / m.group(1)[8:]).stat().st_mtime)}"'
+                      if (STATIC / m.group(1)[8:]).is_file() else m.group(0), html)
+        return web.Response(text=html, content_type="text/html",
+                            headers={"Cache-Control": "no-store", "X-Frame-Options": "DENY"})
+
+    async def alive(self, request):
+        """Unauthenticated, reveals nothing but which run this is (for page auto-reload)."""
+        return web.json_response({"launch": self.launch}, headers={"Cache-Control": "no-store"})
+
+    async def ws(self, request):
+        if not self._origin_ok(request):
+            return web.Response(status=403)
+        ws = web.WebSocketResponse(heartbeat=20)
+        await ws.prepare(request)
+        self.hub.clients.add(ws)
+        await ws.send_str(json.dumps({"type": "hello", "settings": self.ctl.settings(),
+                                      "state": self.hub.state, "history": list(self.hub.recent),
+                                      "name": self.cfg.assistant.name}, default=str))
+        try:
+            async for msg in ws:
+                if msg.type == WSMsgType.ERROR:
+                    break
+        finally:
+            self.hub.clients.discard(ws)
+        return ws
+
+    # ------------------------------------------------------------ API
+    async def state(self, request):
+        return web.json_response({"settings": self.ctl.settings(), "state": self.hub.state})
+
+    async def settings(self, request):
+        data = await request.json()
+        return web.json_response(self.ctl.update(data))
+
+    async def message(self, request):
+        data = await request.json()
+        text = str(data.get("text", "")).strip()[:2000]
+        if not text:
+            return web.json_response({"error": "empty"}, status=400)
+        self.ctl.inbox.put(text)
+        return web.json_response({"queued": True})
+
+    async def talk(self, request):
+        if not self.ctl.voice_enabled:
+            return web.json_response({"error": "voice not running"}, status=409)
+        self.ctl.mic_enabled.set()
+        self.ctl.talk_requested.set()
+        return web.json_response({"ok": True})
+
+    async def stop_speaking(self, request):
+        return web.json_response({"stopped": self.ctl.request_stop()})
+
+    # ------------------------------------------------------------ SETTINGS (config.toml)
+    async def config_get(self, request):
+        from .. import config_editor, restart
+
+        snap = await asyncio.to_thread(config_editor.snapshot)
+        snap["can_restart"] = restart.available()
+        return web.json_response(snap, headers={"Cache-Control": "no-store"})
+
+    async def config_post(self, request):
+        """Save the SETTINGS screen ({"data": ...} or {"raw": text}) to config.toml."""
+        from .. import config_editor
+        from ..config import ConfigError
+
+        if not self._origin_ok(request):
+            return web.json_response({"error": "forbidden"}, status=403)
+        body = await request.json()
+        try:
+            if isinstance(body.get("raw"), str):
+                res = await asyncio.to_thread(config_editor.save, None, body["raw"])
+            else:
+                res = await asyncio.to_thread(config_editor.save, body.get("data") or {})
+        except ConfigError as e:
+            return web.json_response({"ok": False, "error": str(e)}, status=400)
+        except Exception as e:  # noqa: BLE001
+            log.warning("config save failed: %s", type(e).__name__)
+            return web.json_response({"ok": False, "error": f"Couldn't save: {type(e).__name__}: {e}"}, status=400)
+        return web.json_response(res)
+
+    # ------------------------------------------------------------ SETUP (first run)
+    async def setup_get(self, request):
+        from .. import setup_wizard
+
+        return web.json_response(await asyncio.to_thread(setup_wizard.status), headers={"Cache-Control": "no-store"})
+
+    async def setup_probe(self, request):
+        from .. import setup_wizard
+
+        body = await request.json()
+        return web.json_response(await asyncio.to_thread(setup_wizard.probe, str(body.get("url", "")),
+                                                         str(body.get("model", ""))))
+
+    async def setup_post(self, request):
+        from .. import restart, setup_wizard
+        from ..config import ConfigError
+
+        if not self._origin_ok(request):
+            return web.json_response({"error": "forbidden"}, status=403)
+        try:
+            res = await asyncio.to_thread(setup_wizard.save, await request.json())
+        except ConfigError as e:
+            return web.json_response({"ok": False, "error": str(e)}, status=400)
+        res["can_restart"] = restart.available()
+        return web.json_response(res)
+
+    async def restart_post(self, request):
+        from .. import restart
+
+        if not self._origin_ok(request):
+            return web.json_response({"error": "forbidden"}, status=403)
+        try:
+            restart.restart()
+        except Exception as e:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": str(e)}, status=400)
+        return web.json_response({"ok": True})
+
+    async def presence(self, request):
+        """The HUD page says whether it's the window in front (the mini window shows when it isn't)."""
+        data = await request.json()
+        self.ctl.set_presence(bool(data.get("focused")))
+        return web.json_response({"ok": True})
+
+    async def confirm(self, request):
+        data = await request.json()
+        ok = self.ctl.answer_confirm(str(data.get("id", "")), bool(data.get("answer")))
+        return web.json_response({"ok": ok})
+
+    async def telemetry(self, request):
+        from ..tools.system import system_status
+
+        data = await asyncio.to_thread(system_status)
+        data["mic_level"] = round(self.ctl.mic_level, 3)
+        return web.json_response(data)
+
+    async def backends(self, request):
+        agent = self.ctl.agent
+        if agent is None:
+            return web.json_response([])
+        return web.json_response(await asyncio.to_thread(agent.backend_status))
+
+    def _started(self) -> bool:
+        return self.status_wired
+
+    async def agenda(self, request):
+        fn = self.extra_status.get("calendar")
+        if not fn:
+            # the page often connects before Jarvis has finished starting: tell it to ask again
+            if not self._started():
+                return web.json_response({"text": "Loading calendars…", "pending": True})
+            return web.json_response({"text": "Calendars not configured."})
+        try:
+            text = await asyncio.to_thread(fn, 0, 2)
+        except Exception as e:
+            text = f"Calendar unavailable: {e}"
+        try:
+            nxt = await asyncio.to_thread(self._next_events)
+        except Exception as e:
+            log.warning("next appointment unavailable: %s", e)
+            nxt = {}
+        return web.json_response({"text": text, **nxt})
+
+    def _next_events(self) -> dict:
+        """The user's meeting in progress and the next one (for the collapsed agenda's countdown).
+        All-day items and ones only on a colleague's calendar don't count."""
+        from datetime import datetime, timedelta
+
+        from ..tools.meeting import events_between
+
+        sources = getattr(self._reg(), "calendar_sources", None)
+        if not sources:
+            return {}
+        now = datetime.now().astimezone()
+        evs = [e for e in events_between(sources, now - timedelta(hours=12), now + timedelta(days=4))
+               if not e["all_day"] and e["end"] > now]
+        pick = lambda e: e and {"subject": e["subject"], "start": e["start"].isoformat(), "end": e["end"].isoformat(),
+                                "location": e.get("location"), "calendar": e.get("calendar")}
+        cur = next((e for e in evs if e["start"] <= now), None)
+        nxt = next((e for e in evs if e["start"] > now), None)
+        return {"current": pick(cur), "next": pick(nxt)}
+
+    async def weather(self, request):
+        fn = self.extra_status.get("weather")
+        if not fn:
+            return web.json_response({"error": "no weather", "pending": not self._started()})
+        try:
+            return web.json_response(await asyncio.to_thread(fn))
+        except Exception as e:
+            return web.json_response({"error": str(e)})
+
+    # ---- the HOME screen: every home device, and buttons that act on them
+    def _home(self):
+        reg = self._reg()
+        return getattr(reg, "home", None), getattr(reg, "fortigate", None)
+
+    def _home_device(self, name: str):
+        home, _ = self._home()
+        if home is None:
+            return None, None
+        return home, next((d for d in home.all() if d.name == name), None)
+
+    async def home_get(self, request):
+        from ..tools import home_view
+
+        home, fg = self._home()
+        if home is None:
+            return web.json_response({"groups": [], "network": None, "pending": self._reg() is None})
+        try:
+            max_age = float(request.query.get("max_age", home_view.SERVE_SECONDS))
+        except ValueError:
+            max_age = home_view.SERVE_SECONDS
+        snap = await asyncio.to_thread(home_view.snapshot, home, fg, request.query.get("fresh") == "1", max_age)
+        return web.json_response(snap)
+
+    async def home_control(self, request):
+        """A HOME screen button (allowed actions: home_view.CONTROL_ACTIONS, shared with the car app)."""
+        from ..tools import home_view
+
+        body = await request.json()
+        action = str(body.get("action", "")).lower()
+        if action not in home_view.CONTROL_ACTIONS:
+            return web.json_response({"error": f"{action!r} isn't available from the HUD"}, status=400)
+        home, dev = self._home_device(str(body.get("name", "")))
+        if dev is None:
+            return web.json_response({"error": "no such device"}, status=404)
+        text = await asyncio.to_thread(home.control, dev, action, str(body.get("value", "")))
+        item = await asyncio.to_thread(home_view._item, home, dev)
+        home_view.update_item(item)
+        return web.json_response({"text": text, "item": item})
+
+    async def home_history(self, request):
+        """A card's history panel: ?name=<device> (or @network) &range=24h|7d|30d|1y."""
+        from ..tools.home_history import history_payload
+
+        return web.json_response(await asyncio.to_thread(history_payload, request.query.get("name", ""),
+                                                         request.query.get("range", "24h")))
+
+    async def home_camera(self, request):
+        home, dev = self._home_device(request.query.get("name", ""))
+        if dev is None or dev.kind != "camera" or not getattr(home, "ring", None):
+            return web.json_response({"error": "no such camera"}, status=404)
+        img, note = await asyncio.to_thread(home.ring.snapshot_bytes, dev)
+        if not img:
+            return web.json_response({"error": note}, status=502)
+        return web.Response(body=img, content_type="image/jpeg",
+                            headers={"Cache-Control": "no-store", "X-Snapshot-Note": note[:200]})
+
+    # ---- focus mode and the VIP list (HUD panel), briefing hints
+    def _reg(self):
+        return self.ctl.agent.tools if self.ctl.agent is not None else None
+
+    def _vip_state(self) -> dict:
+        reg = self._reg()
+        vips, focus = getattr(reg, "vips", None), getattr(reg, "focus", None)
+        if vips is None:
+            return {"items": [], "focus": None, "pending": reg is None}
+        return {"items": vips.snapshot(), "focus": focus.state() if focus else None}
+
+    async def texts_get(self, request):
+        """The last 24 hours of texts for the HUD's TEXT MESSAGES panel (Phone Link, read-only)."""
+        link = getattr(self._reg(), "texts", None)
+        if link is None:
+            return web.json_response({"available": False, "pending": self._reg() is None, "items": []})
+        items = await asyncio.to_thread(link.recent, 24)
+        return web.json_response({"available": True, "items": items})
+
+    async def vips_get(self, request):
+        return web.json_response(self._vip_state())
+
+    async def vips_post(self, request):
+        reg = self._reg()
+        vips = getattr(reg, "vips", None)
+        if vips is None:
+            return web.json_response({"error": "Jarvis is still starting"}, status=503)
+        data = await request.json()
+        a = str(data.get("action", ""))
+        try:
+            vid = int(data.get("id") or 0)
+        except (TypeError, ValueError):
+            vid = 0
+        try:
+            if a == "add":
+                vips.add(str(data.get("name", ""))[:120], str(data.get("email", ""))[:200])
+            elif a == "remove":
+                vips.remove(vid)
+            elif a == "toggle":
+                vips.update(vid, enabled=bool(data.get("enabled")))
+            elif a in ("all_on", "all_off"):
+                vips.set_all(a == "all_on")
+            else:
+                return web.json_response({"error": "unknown action"}, status=400)
+        except ValueError as e:
+            return web.json_response({"error": str(e)}, status=400)
+        return web.json_response(self._vip_state())
+
+    async def focus_post(self, request):
+        focus = getattr(self._reg(), "focus", None)
+        if focus is None:
+            return web.json_response({"error": "Jarvis is still starting"}, status=503)
+        data = await request.json()
+        if data.get("action") == "stop":
+            summary = focus.stop()
+            announce = getattr(self._reg(), "announce", None)
+            if summary and announce:          # said aloud (off the web thread: speaking takes a while)
+                threading.Thread(target=announce, args=(summary,), daemon=True, name="focus-end").start()
+            elif summary:
+                self.hub.publish({"type": "notice", "text": summary})
+        else:
+            try:
+                focus.start(float(data.get("minutes") or 60))
+            except (TypeError, ValueError):
+                return web.json_response({"error": "minutes must be a number"}, status=400)
+        return web.json_response(self._vip_state())
+
+    async def hints(self, request):
+        b = getattr(self._reg(), "briefing", None)
+        if b is None:
+            return web.json_response({"type": "hints", "pending": True})
+        return web.json_response(b.state.hints())
+
+    async def fs_roots(self, request):
+        return web.json_response(await asyncio.to_thread(fs.roots))
+
+    async def fs_scan(self, request):
+        data = await request.json()
+        path = str(data.get("path", "")).strip()
+        refresh = bool(data.get("refresh"))
+        try:   # how many levels to keep below the mapped folder (deeper for the orb view's levels slider)
+            depth = max(2, min(fs.MAX_DEPTH, int(data.get("depth") or 4)))
+        except (TypeError, ValueError):
+            depth = 4
+        # answered instantly from the file index unless a fresh disk scan is asked for
+        if path == PC or (not refresh and path and fs.is_allowed(path)):
+            result = await asyncio.to_thread(self.fsmap.tree, path, depth)
+            if result is not None:
+                return web.json_response({"result": result})
+            if path == PC:
+                return web.json_response({"error": "The file index is still being built; try again shortly.",
+                                          "pending": True}, status=503)
+        if not path or not fs.is_allowed(path):
+            return web.json_response(
+                {"error": f"{path or '(empty)'} is outside the folders Jarvis may map. "
+                          "Allowed: " + ", ".join(fs._allowed or ["none configured"])}, status=403)
+        deep = bool(data.get("deep"))
+        job = secrets.token_hex(6)
+        info = {"status": "running", "path": path, "started": time.time(), "result": None, "error": None}
+        self.scan_jobs[job] = info
+
+        def run():
+            try:
+                info["result"] = fs.scan(path, keep_depth=depth, time_limit=300 if deep else 45, refresh=refresh)
+                info["status"] = "done"
+            except Exception as e:
+                info["status"], info["error"] = "error", str(e)
+            self.hub.publish({"type": "fs_scan", "job": job, "status": info["status"]})
+
+        threading.Thread(target=run, daemon=True, name="fs-scan").start()
+        return web.json_response({"job": job})
+
+    async def map_png(self, request):
+        """A map picture a tool made (tools/explore.py); <img> sends the token as ?token=."""
+        from ..tools.explore import MAPS
+
+        try:
+            w, h = int(request.query.get("w", 640)), int(request.query.get("h", 400))
+        except ValueError:
+            w, h = 640, 400
+        png = await asyncio.to_thread(MAPS.png, request.match_info["id"], w, h,
+                                      request.query.get("theme", "dark") != "light")
+        if png is None:
+            raise web.HTTPNotFound(text="no such map")
+        return web.Response(body=png, content_type="image/png", headers={"Cache-Control": "private, max-age=600"})
+
+    # ---- file previews (allowed folders only; images and clips use ?token= since <img>/<video> can't send headers)
+    async def _preview_call(self, fn, request):
+        path = request.query.get("path", "")
+        try:
+            return await asyncio.to_thread(fn, path)
+        except PermissionError as e:
+            raise web.HTTPForbidden(text=str(e))
+        except FileNotFoundError as e:
+            raise web.HTTPNotFound(text=str(e))
+        except (preview.PreviewError, subprocess.TimeoutExpired) as e:
+            log.warning("preview of %s failed: %s", path, e)
+            raise web.HTTPUnprocessableEntity(text=f"Couldn't make a preview: {e}")
+
+    async def fs_preview(self, request):
+        return web.json_response(await self._preview_call(preview.describe, request))
+
+    async def fs_image(self, request):
+        f = await self._preview_call(preview.image_file, request)
+        return web.FileResponse(f, headers={"Cache-Control": "private, max-age=300"})
+
+    async def fs_clip(self, request):
+        f = await self._preview_call(preview.video_clip, request)
+        return web.FileResponse(f, headers={"Cache-Control": "private, max-age=300",
+                                            "Content-Type": "video/mp4"})
+
+    async def fs_job(self, request):
+        info = self.scan_jobs.get(request.match_info["job"])
+        if not info:
+            return web.json_response({"error": "unknown job"}, status=404)
+        out = {k: v for k, v in info.items() if k != "result"}
+        if info["status"] == "done":
+            out["result"] = info["result"]
+        else:
+            out["elapsed"] = round(time.time() - info["started"], 1)
+        return web.json_response(out)

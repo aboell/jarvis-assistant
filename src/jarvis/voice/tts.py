@@ -1,0 +1,312 @@
+"""Text-to-speech, fully local: Piper (fast) or Kokoro (more natural).
+
+Speech is synthesized sentence by sentence in a background thread while the
+previous sentence plays, so long replies start quickly and flow without gaps.
+"""
+
+from __future__ import annotations
+
+import queue
+import re
+import threading
+
+import numpy as np
+import sounddevice as sd
+
+from .. import pronounce
+from ..config import PROJECT_ROOT
+
+PIPER_DIR = PROJECT_ROOT / "models" / "piper"
+KOKORO_DIR = PROJECT_ROOT / "models" / "kokoro"
+
+
+_STAGE = (r"chuckles?|laughs?|sighs?|smirks?|grins?|winks?|coughs?|shrugs?|pauses?|clears throat|"
+          r"ahem|rolls eyes|raises an? eyebrow|dramatic pause|sarcastically|deadpan")
+
+
+def clean_for_speech(text: str) -> str:
+    """Strip Markdown and other things that sound bad when read aloud."""
+    t = re.sub(r"</?tool_call>.*", " ", text, flags=re.S)
+    t = re.sub(r"```.*?```", " ", t, flags=re.S)
+    t = re.sub(r"`([^`]*)`", r"\1", t)
+    t = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", t)          # [label](url) -> label
+    t = re.sub(r"https?://\S+", "", t)
+    # stage directions like *chuckles* or (sighs) aren't meant to be read out
+    t = re.sub(r"(?<!\*)\*(?:" + _STAGE + r")[^*\n]{0,30}\*(?!\*)", " ", t, flags=re.I)
+    t = re.sub(r"\((?:" + _STAGE + r")[^)\n]{0,30}\)", " ", t, flags=re.I)
+    t = re.sub(r"[*_#>|~]+", "", t)
+    t = re.sub(r"^\s*[-•]\s+", "", t, flags=re.M)
+    # read letter by letter: Kokoro says "ETA" as "eeter" and a lone "A" as "uh"; "Eigh" is its "ay"
+    t = re.sub(r"\bETA(s?)\b", lambda m: "E-T-Eigh" + ("s" if m.group(1) else ""), t)
+    t = pronounce.apply(t)                 # the user's own ("Siobhan is pronounced Shivawn"), from memory notes
+    t = t.replace("°F", " degrees").replace("°C", " degrees Celsius").replace("°", " degrees")
+    t = re.sub(r"\s+", " ", t)
+    return t.strip()
+
+
+def tighten(audio: np.ndarray, sr: int, pause_ratio: float = 0.5,
+            lead_ms: float = 15, trail_ms: float = 40, min_pause_ms: float = 35) -> np.ndarray:
+    """Shorten silences in synthesized speech.
+
+    * leading / trailing silence is cut to lead_ms / trail_ms (the stream adds its
+      own short gap between sentences), so a sentence split into pieces joins
+      like one sentence instead of pausing ~280 ms at the split;
+    * pauses inside the clip (commas) of min_pause_ms or more are scaled by
+      pause_ratio (0.5 = half as long), cutting from their middle.
+    """
+    if len(audio) == 0:
+        return audio
+    x = np.abs(audio.astype(np.float32) / 32768.0)
+    win = max(1, int(sr * 0.01))
+    env = np.convolve(x, np.ones(win, np.float32) / win, mode="same")
+    quiet = env < 0.01
+    # boundaries of quiet runs
+    edges = np.flatnonzero(np.diff(np.concatenate(([0], quiet.view(np.int8), [0]))))
+    runs = list(zip(edges[0::2], edges[1::2]))
+    keep, pos, n = [], 0, len(audio)
+    for a, b in runs:
+        length = b - a
+        if a == 0:
+            target = int(sr * lead_ms / 1000)
+        elif b == n:
+            target = int(sr * trail_ms / 1000)
+        elif length >= sr * min_pause_ms / 1000:
+            target = int(length * pause_ratio)
+        else:
+            continue
+        if target >= length:
+            continue
+        if a == 0:                     # leading: keep the last `target` samples before speech
+            cut_from, cut_to = 0, length - target
+        elif b == n:                   # trailing: keep the first `target` samples after speech
+            cut_from, cut_to = a + target, n
+        else:                          # inside: remove the middle, keep both soft edges
+            cut_from = a + target // 2
+            cut_to = cut_from + (length - target)
+        keep.append(audio[pos:cut_from])
+        pos = cut_to
+    keep.append(audio[pos:])
+    return np.concatenate(keep)
+
+
+def split_sentences(text: str) -> list[str]:
+    parts = re.split(r"(?<=[.!?;:])\s+(?=[A-Z0-9\"'(])", text)
+    return [p.strip() for p in parts if p.strip()]
+
+
+class _PiperEngine:
+    def __init__(self, voice: str, speed: float):
+        from piper import PiperVoice, SynthesisConfig
+
+        model = PIPER_DIR / f"{voice}.onnx"
+        if not model.exists():
+            raise FileNotFoundError(
+                f"Piper voice {voice!r} not found in {PIPER_DIR}. Download with:\n"
+                f"  .venv\\Scripts\\python.exe -m piper.download_voices --data-dir models/piper {voice}"
+            )
+        self.v = PiperVoice.load(model)
+        self.sample_rate = self.v.config.sample_rate
+        # Piper's length_scale is duration: smaller = faster.
+        self.syn = SynthesisConfig(length_scale=1.0 / max(speed, 0.1))
+
+    def synth(self, text: str) -> np.ndarray:
+        chunks = [c.audio_int16_array for c in self.v.synthesize(text, self.syn)]
+        return np.concatenate(chunks) if chunks else np.zeros(0, np.int16)
+
+
+class _KokoroEngine:
+    def __init__(self, voice: str, speed: float):
+        from kokoro_onnx import Kokoro
+
+        model, voices = KOKORO_DIR / "kokoro-v1.0.onnx", KOKORO_DIR / "voices-v1.0.bin"
+        if not model.exists() or not voices.exists():
+            raise FileNotFoundError(f"Kokoro model files missing in {KOKORO_DIR}")
+        self.k = Kokoro(str(model), str(voices))
+        self.voice = voice
+        self.speed = speed
+        # bf_/bm_ = British, af_/am_ = American
+        self.lang = "en-gb" if voice[:1] == "b" else "en-us"
+        self.sample_rate = 24000
+
+    def synth(self, text: str) -> np.ndarray:
+        audio, sr = self.k.create(text, voice=self.voice, speed=self.speed, lang=self.lang)
+        self.sample_rate = sr
+        return (np.clip(audio, -1, 1) * 32767).astype(np.int16)
+
+
+class Speaker:
+    def __init__(self, voice: str = "en_GB-alan-medium", output_device=None,
+                 speed: float = 1.0, engine: str = "piper", comma_pause: float = 0.5):
+        self.comma_pause = comma_pause   # pauses inside a sentence, as a fraction of the voice's own
+        engine = engine.lower()
+        if engine == "kokoro":
+            self.engine = _KokoroEngine(voice, speed)
+        else:
+            self.engine = _PiperEngine(voice, speed)
+        self.output_device = output_device
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self.level = 0.0  # RMS of audio currently playing (0..1), for visualizers
+        # called as each piece of speech starts playing: on_piece(text, seconds) (HUD captions)
+        self.on_piece = None
+        self.ducker = None   # voice/duck.Ducker: lowers other apps' volume while this speaks
+
+    @property
+    def sample_rate(self) -> int:
+        return self.engine.sample_rate
+
+    def synthesize(self, text: str) -> np.ndarray:
+        return tighten(self.engine.synth(text), self.sample_rate, self.comma_pause)
+
+    def say(self, text: str) -> None:
+        s = self.stream()
+        s.feed(text)
+        s.finish()
+
+    def stream(self) -> "SpeechStream":
+        """Start a stream: feed() text as it arrives, finish() to wait until spoken."""
+        self._stop.clear()
+        return SpeechStream(self)
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def set_options(self, speed: float | None = None, voice: str | None = None) -> None:
+        """Change speaking pace / voice for the next things said (voice command, HUD)."""
+        e = self.engine
+        if isinstance(e, _KokoroEngine):
+            if speed:
+                e.speed = speed
+            if voice:
+                e.voice = voice
+                e.lang = "en-gb" if voice[:1] == "b" else "en-us"
+        elif speed:
+            from piper import SynthesisConfig
+
+            e.syn = SynthesisConfig(length_scale=1.0 / max(speed, 0.1))
+
+
+# Sentence end followed by whitespace, not inside numbers like "4.5" or "a.m."
+_SENT_END = re.compile(r"(?<=[.!?;:])\s+")
+
+
+class SpeechStream:
+    """Speaks text that arrives in pieces (e.g. streamed from the LLM).
+
+    Complete sentences are synthesized in one thread while earlier ones play
+    in another, so speech starts as soon as the first sentence is known.
+    """
+
+    def __init__(self, speaker: Speaker):
+        self.sp = speaker
+        self.buf = ""
+        self.spoke_anything = False
+        self.sentences: queue.Queue = queue.Queue()
+        self.audio: queue.Queue = queue.Queue(maxsize=3)
+        # other apps get quieter from the start: it lands while the first words are synthesized
+        self._ducker = getattr(speaker, "ducker", None)
+        if self._ducker:
+            self._ducker.duck()
+        self._synth_t = threading.Thread(target=self._synth_loop, daemon=True)
+        self._play_t = threading.Thread(target=self._play_loop, daemon=True)
+        self._synth_t.start()
+        self._play_t.start()
+
+    # Synthesis takes ~20 ms per character on the CPU, so the first sound waits on the
+    # length of the first piece. Speak the opening few words on their own (no pause
+    # after them) while the rest of the sentence is synthesized behind them.
+    FIRST_PIECE_MIN = 12      # characters: don't split off a tiny fragment
+    FIRST_PIECE_MAX = 42      # characters: split here (at a word) if no comma came earlier
+
+    def feed(self, text: str) -> None:
+        self.buf += text
+        if not self.spoke_anything:
+            self._maybe_first_piece()
+        parts = _SENT_END.split(self.buf)
+        # everything but the last piece is a finished sentence
+        for p in parts[:-1]:
+            self._push(p)
+        self.buf = parts[-1]
+
+    def _maybe_first_piece(self) -> None:
+        b = self.buf
+        end = _SENT_END.search(b)
+        if end and end.start() <= self.FIRST_PIECE_MAX + 25:
+            return                                   # a short first sentence: speak it whole
+        comma = b.find(", ", self.FIRST_PIECE_MIN)
+        if 0 < comma <= self.FIRST_PIECE_MAX + 15:
+            cut, rest = comma + 1, comma + 2
+        elif len(b) > self.FIRST_PIECE_MAX + 10:
+            space = b.rfind(" ", self.FIRST_PIECE_MIN, self.FIRST_PIECE_MAX)
+            if space < 0:
+                return
+            cut, rest = space, space + 1
+        else:
+            return
+        self._push(b[:cut], pause=False)
+        self.buf = b[rest:]
+
+    def _push(self, sentence: str, pause: bool = True) -> None:
+        s = clean_for_speech(sentence)
+        if s:
+            self.spoke_anything = True
+            self.sentences.put((s, pause))
+
+    def finish(self) -> None:
+        self._push(self.buf)
+        self.buf = ""
+        self.sentences.put(None)
+        self._play_t.join()
+
+    def _synth_loop(self):
+        while True:
+            item = self.sentences.get()
+            if item is None or self.sp._stop.is_set():
+                self.audio.put(None)
+                return
+            s, pause = item
+            try:
+                a = self.sp.engine.synth(s)
+                a = tighten(a, self.sp.engine.sample_rate, getattr(self.sp, "comma_pause", 0.5))
+                self.audio.put((a, pause, s))
+            except Exception:
+                pass
+
+    def _play_loop(self):
+        try:
+            self._play()
+        finally:
+            if self._ducker:
+                self._ducker.release()
+
+    def _play(self):
+        # Only take the audio device once there is something to say, so an
+        # idle stream never blocks other speech (e.g. a confirmation prompt).
+        item = self.audio.get()
+        if item is None or self.sp._stop.is_set():
+            return
+        sr = self.sp.sample_rate
+        gap = np.zeros(int(sr * 0.08), np.int16)  # natural pause between sentences
+        block = 1024
+        with self.sp._lock, sd.OutputStream(samplerate=sr, channels=1, dtype="int16",
+                                            device=self.sp.output_device) as out:
+            try:
+                while item is not None and not self.sp._stop.is_set():
+                    a, pause, text = item
+                    buf = np.concatenate([a, gap]) if pause else a
+                    cb = getattr(self.sp, "on_piece", None)
+                    if cb:
+                        try:
+                            cb(text, len(a) / sr)
+                        except Exception:
+                            pass
+                    # write in small blocks so the HUD can show the speaking level
+                    for i in range(0, len(buf), block):
+                        chunk = buf[i:i + block]
+                        self.sp.level = float(np.sqrt(np.mean((chunk.astype(np.float32) / 32768.0) ** 2)))
+                        out.write(chunk.reshape(-1, 1))
+                        if self.sp._stop.is_set():
+                            break
+                    item = self.audio.get()
+            finally:
+                self.sp.level = 0.0
