@@ -55,10 +55,12 @@
       ${radio("ai", "network", "Another computer on my network", "A model server elsewhere on your home or office network.")}
       ${radio("ai", "ssh", "Another computer, over SSH", "For a server that only listens on its own localhost.")}
       ${radio("ai", "claude", "Claude, with my Claude subscription", info.claude_cli ? "Claude Code is installed. Sign in once with: claude" : "Needs Claude Code installed and signed in (Pro or Max plan).")}
+      ${radio("ai", "chatgpt", "ChatGPT, with my ChatGPT plan", info.codex_cli ? "OpenAI's Codex CLI is installed. Sign in once with: codex login" : "Needs OpenAI's Codex CLI (npm install -g @openai/codex), signed in with: codex login (Plus, Pro or Business plan).")}
       <div class="su-sub" id="su-ai-detail">${aiDetail()}</div>`;
   }
   function aiDetail() {
     if (A.ai === "claude") return `<p class="su-note">Jarvis will ask Claude first. Add a local server later in SETTINGS for speed and for when you're offline.</p>`;
+    if (A.ai === "chatgpt") return `<p class="su-note">Jarvis will ask ChatGPT first (through Codex, on your plan's usage; never an API key). Add a local server later in SETTINGS for speed and for when you're offline.</p>`;
     let where = "";
     if (A.ai === "local") where = `<div class="su-row">${radio("server", "lmstudio", "LM Studio")}${radio("server", "ollama", "Ollama")}${radio("server", "other", "Other")}</div>`
       + (A.server === "other" ? field("Address", text("url", "http://localhost:1234/v1"),
@@ -76,7 +78,7 @@
       : field("Model name", text("model", "e.g. qwen3:8b"), "Exactly as that computer lists it: Ollama as `ollama list` shows (e.g. qwen3:8b), LM Studio its model identifier. Give it a 16k context there. It's checked after the restart, once the SSH link is up."));
   }
   function checkAi() {
-    if (A.ai === "claude") return "";
+    if (A.ai === "claude" || A.ai === "chatgpt") return "";
     if (A.ai === "ssh" && !A.ssh_host.trim()) return "Give the SSH host.";
     if (!A.model) return A.ai === "ssh" ? "Give the model name." : "Click FIND MODELS and pick one.";
     return "";
@@ -103,10 +105,10 @@
   function done() {
     if (saved) return `<p class="su-lead">Saved.</p>
       <p class="su-note">Restart ${esc(A.name)} to start using these settings.${saved.can_restart ? "" : " (Close it and start it again.)"}</p>`;
-    const aiText = { local: "this PC", network: "a computer on your network", ssh: `SSH to ${A.ssh_host}`, claude: "Claude (your subscription)" }[A.ai];
+    const aiText = { local: "this PC", network: "a computer on your network", ssh: `SSH to ${A.ssh_host}`, claude: "Claude (your subscription)", chatgpt: "ChatGPT (your plan, via Codex)" }[A.ai];
     return `<p class="su-lead">Ready to save:</p><ul class="su-sum">
       <li><b>${esc(A.name)}</b>${A.address ? `, calling you <b>${esc(A.address)}</b>` : ""}${A.location ? `, in ${esc(A.location)}` : ""} (${esc(A.units)})</li>
-      <li>AI: ${esc(aiText)}${A.model && A.ai !== "claude" ? `, model <b>${esc(A.model)}</b>` : ""}</li>
+      <li>AI: ${esc(aiText)}${A.model && A.ai !== "claude" && A.ai !== "chatgpt" ? `, model <b>${esc(A.model)}</b>` : ""}</li>
       <li>Microphone: ${esc(A.input_device || "Windows default")}; speaker: ${esc(A.output_device || "Windows default")}</li>
       <li>Texts: ${A.texts_show ? (A.texts_announce ? "shown and read out" : "shown, not read out") : "off"}</li></ul>`;
   }

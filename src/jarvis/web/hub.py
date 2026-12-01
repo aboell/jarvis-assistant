@@ -68,7 +68,7 @@ class Hub:
 class Controller:
     """Settings and commands shared by the web UI and the voice loop."""
 
-    MODES = ("auto", "server", "local", "claude")
+    MODES = ("auto", "server", "local", "claude", "chatgpt")
 
     def __init__(self, hub: Hub, voice_enabled: bool):
         self.hub = hub
@@ -144,6 +144,7 @@ class Controller:
             "claude_model": self.agent.claude.model if (self.agent and self.agent.claude) else None,
             "claude_fast": bool(self.agent and self.agent.claude and self.agent.claude.fast),
             "claude_fast_spent": round(self.agent.claude.fast_spent, 4) if (self.agent and self.agent.claude) else 0,
+            "chatgpt_available": bool(self.agent and getattr(self.agent, "chatgpt", None)),
             "mic": self.mic_enabled.is_set(),
             "speak": self.speak_replies,
             "voice_available": self.voice_enabled,
@@ -153,6 +154,8 @@ class Controller:
         if data.get("mode") in self.MODES:
             if data["mode"] == "claude" and not (self.agent and self.agent.claude):
                 self.hub.publish({"type": "notice", "text": "Claude isn't enabled ([llm.claude] in config.toml)."})
+            elif data["mode"] == "chatgpt" and not (self.agent and getattr(self.agent, "chatgpt", None)):
+                self.hub.publish({"type": "notice", "text": "ChatGPT isn't enabled ([llm.chatgpt] in config.toml)."})
             else:
                 self.mode = data["mode"]
             if self.agent is not None:

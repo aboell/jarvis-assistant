@@ -777,3 +777,4 @@ select.cfg-in { width: auto; }
   text-align: center; gap: 10px; padding: 16px; }
 .quit-msg h2 { letter-spacing: .3em; color: var(--cyan); font-weight: 500; }
 .quit-msg p { color: var(--dim); }
+.seg button[hidden] { display: none; }

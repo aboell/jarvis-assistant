@@ -169,7 +169,7 @@ class Agent:
         self._primary_down_until = 0.0
         self._warmed_on = None        # date the AI server's cache was last warmed
         self.last_backend = ""        # "primary" | "fallback" once a request has been served
-        self.mode = "auto"            # "auto" | "server" | "local" | "claude" (web UI selector)
+        self.mode = "auto"            # "auto" | "server" | "local" | "claude" | "chatgpt" (web UI selector)
         self.on_event: Callable[[dict], None] | None = None  # web UI event sink
         self.cancelled = threading.Event()   # set to cut the current answer off (user interrupted)
         self.history: list[dict] = []
@@ -182,6 +182,14 @@ class Agent:
             self.claude = ClaudeCode(cc, tools, on_tool=lambda n, a, r: self.on_tool and self.on_tool(n, a, r))
         # AUTO order: local-first (default) or Claude-first for speed (web toggle / config)
         self.claude_first = bool(cc.get("prefer") == "claude")
+        # Optional ChatGPT tier (user's ChatGPT plan via OpenAI's Codex CLI). Opt-in only.
+        self.chatgpt = None
+        gc = cfg.llm.chatgpt
+        if gc.get("enabled"):
+            from .chatgpt_codex import CodexChatGPT
+
+            self.chatgpt = CodexChatGPT(gc, tools, on_tool=lambda n, a, r: self.on_tool and self.on_tool(n, a, r))
+        self.chatgpt_first = bool(gc.get("prefer") == "chatgpt")
         tools.complete = self.complete_text     # background write-ups (meeting notes) use the same models
 
     # ----- prompt -----
@@ -394,6 +402,11 @@ class Agent:
                 self.claude.warm(self._system_prompt())  # starts the process; sends nothing
             except Exception as e:
                 log.warning("Claude warm-up failed: %s", e)
+        if self.chatgpt:
+            try:
+                self.chatgpt.warm(self._system_prompt())    # starts the tool bridge; sends nothing
+            except Exception as e:
+                log.warning("ChatGPT warm-up failed: %s", e)
 
     def _extra(self) -> dict:
         return {"reasoning_effort": self.cfg.llm.reasoning_effort} if self.cfg.llm.reasoning_effort else {}
@@ -523,6 +536,11 @@ class Agent:
             out.append({"name": "claude", "model": f"Claude {self.claude.model} ({mode})",
                         "status": st["status"], "detail": st["detail"],
                         "active": self.last_backend == "claude"})
+        if self.chatgpt:
+            st = self.chatgpt.status()
+            out.append({"name": "chatgpt", "model": f"{self.chatgpt.label} (plan)", "label": "CHATGPT",
+                        "status": st["status"], "detail": st["detail"],
+                        "active": self.last_backend == "chatgpt"})
         return out
 
     def _primary_busy_elsewhere(self) -> str | None:
@@ -795,12 +813,19 @@ class Agent:
         self.history.append({"role": "user", "content": f"{text}{self._relevant_notes(text)}\n\n(Current time: {now})"})
         if self.mode == "claude" and self.claude:
             return self._ask_claude(on_text)
+        if self.mode == "chatgpt" and self.chatgpt:
+            return self._ask_chatgpt(on_text)
         if self.mode == "auto" and self.claude and self.claude_first:
             # Speed-first: warm Claude session first, local models as backup.
             try:
                 return self._ask_claude(on_text, raise_errors=True)
             except Exception as e:
                 log.warning("Claude unavailable (%s); using local models", e)
+        elif self.mode == "auto" and self.chatgpt and self.chatgpt_first:
+            try:
+                return self._ask_chatgpt(on_text, raise_errors=True)
+            except Exception as e:
+                log.warning("ChatGPT unavailable (%s); using local models", e)
         schemas = self.tools.schemas()
         turn_start = len(self.history)          # history index just after this turn's user message
         seen: set[tuple[str, str]] = set()      # tool calls already made this turn (name, args)
@@ -812,10 +837,19 @@ class Agent:
             try:
                 content, tool_calls = self._complete(messages, [] if force_answer else schemas, on_text)
             except Exception as e:
-                # Every local backend failed. In AUTO, Claude (if enabled) is the last resort.
-                if self.mode == "auto" and self.claude and self.claude.auto_fallback:
-                    log.warning("Local models unavailable (%s); using Claude", e)
-                    return self._ask_claude(on_text)
+                # Every local backend failed. In AUTO, Claude then ChatGPT (if enabled) are the last resort.
+                if self.mode == "auto":
+                    use_claude = bool(self.claude and self.claude.auto_fallback)
+                    use_chatgpt = bool(self.chatgpt and self.chatgpt.auto_fallback)
+                    if use_claude:
+                        log.warning("Local models unavailable (%s); using Claude", e)
+                        try:
+                            return self._ask_claude(on_text, raise_errors=use_chatgpt)
+                        except Exception as e2:  # noqa: BLE001
+                            log.warning("Claude unavailable too (%s); using ChatGPT", e2)
+                    if use_chatgpt:
+                        log.warning("Local models unavailable (%s); using ChatGPT", e)
+                        return self._ask_chatgpt(on_text)
                 raise
 
             if self.cancelled.is_set():
@@ -948,6 +982,23 @@ class Agent:
             {"id": f"prefetch_{name}", "type": "function", "function": {"name": name, "arguments": args}}]})
         self.history.append({"role": "tool", "tool_call_id": f"prefetch_{name}", "content": result[:8000]})
         seen.add((name, _norm_args(args)))
+
+    def _ask_chatgpt(self, on_text, raise_errors: bool = False) -> str:
+        """Answer the pending user turn with ChatGPT (the user's plan via the Codex CLI)."""
+        self._emit({"type": "backend", "name": "chatgpt", "model": self.chatgpt.label, "status": "active"})
+        try:
+            reply = self.chatgpt.ask(self._system_prompt(), self.history, on_text)
+            self.last_backend = "chatgpt"
+        except Exception as e:
+            log.warning("ChatGPT failed: %s", e)
+            self._emit({"type": "backend", "name": "chatgpt", "status": "offline", "detail": str(e)[:160]})
+            if raise_errors:
+                raise
+            self.last_backend = "chatgpt"
+            reply = f"I couldn't reach ChatGPT: {str(e)[:160]}"
+        self.tools.declined = False
+        self.history.append({"role": "assistant", "content": reply})
+        return reply
 
     def _ask_claude(self, on_text, raise_errors: bool = False) -> str:
         """Answer the pending user turn with Claude (subscription via Claude Code)."""

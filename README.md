@@ -95,6 +95,22 @@ longer answers; short voice replies gain little. Try it with
 Note: Anthropic doesn't allow third-party *products* to offer claude.ai login;
 this is your own script running your own signed-in CLI.
 
+**Optional ChatGPT tier (your ChatGPT plan).** `[llm.chatgpt]` adds ChatGPT the
+same way, through OpenAI's official Codex CLI signed in with your ChatGPT
+account: install it (`npm install -g @openai/codex`) and sign in once with
+`codex login` ("Sign in with ChatGPT"). Questions count against your plan's
+usage limits (Plus, Pro or Business); there is no API key and no per-token bill.
+Jarvis runs `codex exec` for each question with **only a ChatGPT sign-in allowed**
+(`forced_login_method = "chatgpt"`; `OPENAI_API_KEY` is removed from its
+environment), Codex's own tools (shell, browser, computer use, image generation,
+web search) switched off, a read-only sandbox, your own `~/.codex/config.toml`
+ignored, and Jarvis's tools offered through the same local tool bridge Claude
+uses. Pick **CHATGPT** in the HUD (the button appears once it's enabled), or
+let AUTO use it when the local models are unavailable (after Claude, if that's
+on too); `prefer = "chatgpt"` makes AUTO ask it first. `reasoning_effort = "low"`
+keeps spoken answers quick. Each question starts Codex afresh, so expect a few
+seconds more than Claude's warm session. SETUP offers it as an AI choice.
+
 **Sharing the server GPU.** Ollama there keeps one model loaded and runs one
 request at a time, and other jobs use it too. Jarvis therefore:
 

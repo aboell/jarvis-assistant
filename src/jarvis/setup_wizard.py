@@ -55,7 +55,14 @@ def status() -> dict:
     with ThreadPoolExecutor(len(KNOWN_SERVERS)) as pool:
         servers = dict(zip(KNOWN_SERVERS, pool.map(found, KNOWN_SERVERS.values())))
     return {"configured": DEFAULT_CONFIG.exists(), "phone_link": phone_link,
-            "claude_cli": shutil.which("claude") is not None, "servers": servers, **_audio_devices()}
+            "claude_cli": shutil.which("claude") is not None, "codex_cli": _codex_found(),
+            "servers": servers, **_audio_devices()}
+
+
+def _codex_found() -> bool:
+    from .chatgpt_codex import find_codex
+
+    return find_codex() is not None
 
 
 def _check_url(url: str) -> str:
@@ -197,6 +204,9 @@ def save(ans: dict) -> dict:
     if ai == "claude" or ans.get("claude"):
         ch["llm.claude.enabled"] = True
         ch["llm.claude.prefer"] = "claude" if ai == "claude" else "local"
+    if ai == "chatgpt" or ans.get("chatgpt"):
+        ch["llm.chatgpt.enabled"] = True
+        ch["llm.chatgpt.prefer"] = "chatgpt" if ai == "chatgpt" else "local"
     if ai == "ssh" and not s("ssh_host"):
         raise ConfigError("Give the SSH host (a name from your ~/.ssh/config).")
     if ai in ("local", "network", "ssh") and not s("model"):

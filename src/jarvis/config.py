@@ -50,6 +50,10 @@ class LLMConfig:
     # subscription (no API key; counts against plan usage limits):
     # {"enabled": true, "model": "sonnet", "auto_fallback": true, "max_turns": 8, "timeout": 150}
     claude: dict = field(default_factory=dict)
+    # Optional ChatGPT tier via OpenAI's Codex CLI and the user's ChatGPT plan
+    # (no API key; counts against plan usage limits):
+    # {"enabled": true, "model": "", "reasoning_effort": "low", "auto_fallback": true, "prefer": "local"}
+    chatgpt: dict = field(default_factory=dict)
 
 
 @dataclass

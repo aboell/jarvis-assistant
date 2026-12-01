@@ -64,6 +64,18 @@ ollama_context = 0
 # timeout = 150
 # persistent = true       # one warm Claude Code process: much faster after the first answer
 # prefer = "local"        # AUTO: "local" first, or "claude" first for speed
+
+# Optional ChatGPT tier via OpenAI's Codex CLI and your ChatGPT plan (Plus/Pro/Business; no API key, no
+# per-token bill: it counts against the plan's usage limits). Install: npm install -g @openai/codex, then
+# sign in once with: codex login (choose "Sign in with ChatGPT"). Jarvis only allows a ChatGPT sign-in,
+# turns Codex's own tools (shell, browser, web search...) off and gives it Jarvis's tools instead.
+# [llm.chatgpt]
+# enabled = true
+# model = ""                # "" = Codex's default for your plan, or a model name Codex lists
+# reasoning_effort = "low"  # minimal / low / medium / high: low keeps spoken answers quick
+# auto_fallback = true      # AUTO: use ChatGPT when the local models are unavailable (after Claude, if on)
+# prefer = "local"          # AUTO: "local" first, or "chatgpt" first
+# timeout = 150
 [assistant]
 name = "Jarvis"
 # How Jarvis addresses you, e.g. "Sam" or "sir". Leave empty for neither.
