@@ -86,48 +86,88 @@ def probe(url: str, model: str = "") -> dict:
         return out
     try:
         t0 = time.time()
-        r = httpx.post(_check_url(url) + "/chat/completions", timeout=60, json={
-            "model": model, "max_tokens": 8, "temperature": 0,
-            "messages": [{"role": "user", "content": "Reply with the single word: ready"}]})
-        r.raise_for_status()
-        text = r.json()["choices"][0]["message"].get("content") or ""
+        text = _ask(url, model)
         out.update(ok=True, seconds=round(time.time() - t0, 1), reply=text.strip()[:60])
     except Exception as e:  # noqa: BLE001
         out.update(ok=False, error=f"{model} didn't answer ({type(e).__name__}).")
         return out
-    ctx = loaded_context(url, model)      # the test question is tiny; a real one is ~5,000 tokens and up
-    if ctx:
-        out["context"] = ctx
-        if ctx < MIN_CONTEXT:
-            from .agent import CONTEXT_HELP
+    ctx, server = loaded_context(url, model)   # the test question is tiny; a real one is ~5,000 tokens and up
+    if not ctx:
+        return out
+    out["context"] = ctx
+    if ctx < WANT_CONTEXT and server == "ollama":
+        # Ollama gives models a small context unless told otherwise: make a 16k copy for Jarvis and use it
+        try:
+            new = ollama_with_context(url, model, WANT_CONTEXT)
+            _ask(url, new)                                   # loads it with the new context
+            new_ctx, _ = loaded_context(url, new)
+            if new_ctx and new_ctx < MIN_CONTEXT:
+                raise RuntimeError(f"Ollama still gave it {new_ctx:,} tokens")
+            out.update(model=new, context=new_ctx or WANT_CONTEXT, models_added=[new],
+                       adjusted=f"Ollama had given {model} only {ctx:,} tokens of context, too little for Jarvis, "
+                                f"so I made {new} with {WANT_CONTEXT // 1024}k (same model, no extra disk space) "
+                                "and will use that.")
+            return out
+        except Exception as e:  # noqa: BLE001
+            log.warning("couldn't make a %dk copy of %s: %s", WANT_CONTEXT // 1024, model, e)
+    if ctx < MIN_CONTEXT:
+        from .agent import CONTEXT_HELP
 
-            out.update(ok=False, error=f"{model} answered, but it's loaded with only {ctx:,} tokens of context. "
-                                       f"Jarvis needs at least {MIN_CONTEXT:,} (16k is best). {CONTEXT_HELP} "
-                                       "Then click TEST again.")
+        out.update(ok=False, error=f"{model} answered, but it's loaded with only {ctx:,} tokens of context. "
+                                   f"Jarvis needs at least {MIN_CONTEXT:,} (16k is best). {CONTEXT_HELP} "
+                                   "Then click TEST again.")
     return out
 
 
 MIN_CONTEXT = 8192     # instructions + tools are ~4,500 tokens on a fresh install; the rest is the conversation
+WANT_CONTEXT = 16384
 
 
-def loaded_context(url: str, model: str) -> int | None:
-    """The context length the server gave `model` (Ollama /api/ps, LM Studio /api/v0/models), if it says."""
+def _ask(url: str, model: str) -> str:
+    r = httpx.post(_check_url(url) + "/chat/completions", timeout=60, json={
+        "model": model, "max_tokens": 8, "temperature": 0,
+        "messages": [{"role": "user", "content": "Reply with the single word: ready"}]})
+    r.raise_for_status()
+    return r.json()["choices"][0]["message"].get("content") or ""
+
+
+def ollama_with_context(url: str, model: str, num_ctx: int) -> str:
+    """Make (or reuse) an Ollama copy of `model` with a bigger context ("qwen3:8b" -> "qwen3:8b-16k").
+    It shares the original's files, so it's instant and takes no disk space. The original is unloaded
+    so the two don't both sit in memory."""
+    root = _check_url(url).removesuffix("/v1")
+    name, _, tag = model.partition(":")
+    new = f"{name}:{tag or 'latest'}-{num_ctx // 1024}k"
+    r = httpx.post(root + "/api/create", timeout=120,
+                   json={"model": new, "from": model, "parameters": {"num_ctx": num_ctx}, "stream": False})
+    r.raise_for_status()
+    try:
+        httpx.post(root + "/api/generate", timeout=30, json={"model": model, "keep_alive": 0})
+    except Exception:  # noqa: BLE001
+        pass
+    log.warning("made Ollama model %s (num_ctx %d) from %s", new, num_ctx, model)
+    return new
+
+
+def loaded_context(url: str, model: str) -> tuple[int | None, str | None]:
+    """The context length the server gave `model`, and which server said so ("ollama" via /api/ps,
+    "lmstudio" via /api/v0/models)."""
     root = url.rstrip("/").removesuffix("/v1")
     try:                                                     # Ollama
         r = httpx.get(root + "/api/ps", timeout=3)
         if r.status_code == 200:
             for m in r.json().get("models", []):
                 if model in (m.get("name"), m.get("model")) and m.get("context_length"):
-                    return int(m["context_length"])
+                    return int(m["context_length"]), "ollama"
     except Exception:  # noqa: BLE001
         pass
     try:                                                     # LM Studio
         r = httpx.get(f"{root}/api/v0/models/{model}", timeout=3)
         if r.status_code == 200 and r.json().get("loaded_context_length"):
-            return int(r.json()["loaded_context_length"])
+            return int(r.json()["loaded_context_length"]), "lmstudio"
     except Exception:  # noqa: BLE001
         pass
-    return None
+    return None, None
 
 
 def save(ans: dict) -> dict:

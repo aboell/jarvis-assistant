@@ -158,6 +158,13 @@
       $("su-ai-result").textContent = `Asking ${A.model}… (the first answer can take a while while it loads)`;
       const r = await post("/api/setup/probe", { url: A.url, model: A.model }, 90);   // loading a model can take a while
       tested = r.ok ? `It answered in ${r.seconds} s ("${r.reply}"). Good to go.` : (r.error || "No answer.");
+      if (r.ok && r.model && r.model !== A.model) {     // Ollama: switched to a copy with a bigger context
+        models = [...new Set([...models, r.model])];
+        A.model = r.model;
+        tested = `${r.adjusted} ${tested}`;
+        render();
+        return;
+      }
       $("su-ai-result").textContent = tested;
     };
   }

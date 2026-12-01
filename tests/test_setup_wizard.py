@@ -108,23 +108,53 @@ def test_probe_lists_models_and_tests_one(monkeypatch):
     assert out["ok"] and out["reply"] == "ready"
 
 
-def test_test_flags_a_too_small_context(monkeypatch):
-    class R:
-        def __init__(self, data, code=200):
-            self.data, self.status_code = data, code
+class _R:
+    def __init__(self, data, code=200):
+        self.data, self.status_code = data, code
 
-        def raise_for_status(self):
-            pass
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise RuntimeError(self.status_code)
 
-        def json(self):
-            return self.data
+    def json(self):
+        return self.data
+
+
+def test_ollama_small_context_gets_a_16k_copy(monkeypatch):
+    loaded, posts = {}, []
 
     def get(url, timeout):
         if url.endswith("/api/ps"):
-            return R({"models": [{"name": "qwen3.5:4b", "context_length": 4096}]})
-        return R({"data": [{"id": "qwen3.5:4b"}]})
+            return _R({"models": [{"name": m, "context_length": c} for m, c in loaded.items()]})
+        return _R({"data": [{"id": "qwen3.5:4b"}]})
+
+    def post(url, timeout, json):
+        posts.append((url.rsplit("/", 2)[-2:], json))
+        if url.endswith("/chat/completions"):
+            loaded[json["model"]] = 16384 if json["model"].endswith("-16k") else 4096
+            return _R({"choices": [{"message": {"content": "ready"}}]})
+        if url.endswith("/api/generate") and json.get("keep_alive") == 0:
+            loaded.pop(json["model"], None)
+        return _R({"status": "success"})
 
     monkeypatch.setattr(sw.httpx, "get", get)
-    monkeypatch.setattr(sw.httpx, "post", lambda url, timeout, json: R({"choices": [{"message": {"content": "ready"}}]}))
+    monkeypatch.setattr(sw.httpx, "post", post)
     out = sw.probe("http://localhost:11434/v1", "qwen3.5:4b")
-    assert out["ok"] is False and out["context"] == 4096 and "16k" in out["error"]
+    assert out["ok"] and out["model"] == "qwen3.5:4b-16k" and out["context"] == 16384
+    create = next(j for (u, j) in posts if u[-1] == "create")
+    assert create == {"model": "qwen3.5:4b-16k", "from": "qwen3.5:4b", "parameters": {"num_ctx": 16384}, "stream": False}
+    assert "qwen3.5:4b" not in loaded                     # the 4k original was unloaded
+
+
+def test_lm_studio_small_context_is_explained(monkeypatch):
+    def get(url, timeout):
+        if url.endswith("/api/ps"):
+            return _R({}, 404)
+        if "/api/v0/models/" in url:
+            return _R({"loaded_context_length": 4096})
+        return _R({"data": [{"id": "gemma"}]})
+
+    monkeypatch.setattr(sw.httpx, "get", get)
+    monkeypatch.setattr(sw.httpx, "post", lambda url, timeout, json: _R({"choices": [{"message": {"content": "ready"}}]}))
+    out = sw.probe("http://localhost:1234/v1", "gemma")
+    assert out["ok"] is False and out["context"] == 4096 and "LM Studio" in out["error"]
