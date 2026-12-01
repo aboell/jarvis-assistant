@@ -128,6 +128,13 @@ def run_web(cfg, voice: bool = True, wake: bool = True, overlay: bool = False,
     except Exception as e:
         log.warning("mini HUD not started: %s", e)
 
+    try:   # microphone and voice off during Zoom / Teams calls ([meetings])
+        from ..meetings import start as start_meetings
+
+        start_meetings(cfg, ctl, hub)
+    except Exception as e:
+        log.warning("meeting mute not started: %s", e)
+
     # wire status helpers once the voice session has built its agent
     def wire_when_ready():
         while not stop.is_set() and ctl.agent is None:

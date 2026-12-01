@@ -182,6 +182,12 @@ enabled = true
 # [email.contacts]
 # "Jane" = "jane@example.com"
 
+[meetings]
+# Jarvis's microphone and voice switch off while a Zoom or Teams call holds the microphone (as shown by
+# Windows' "microphone in use" list), and whatever was on comes back on when the call ends.
+enabled = true
+apps = ["zoom", "teams"]    # matched against the app's name; add e.g. "webex"
+
 [texts]
 # Text messages from the phone through Microsoft Phone Link (read-only). Off until you turn it on: they're
 # private. Needs Phone Link set up on this PC.

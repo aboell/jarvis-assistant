@@ -138,6 +138,14 @@ threshold (`voice.barge_threshold`, 0.6) because Jarvis's own voice reaches the
 mic; tested on its own speech, ordinary sentences score 0.0 and even "Jarvis"
 alone ~0.3. Turn it off with `voice.barge_in = false`.
 
+**Meetings.** While a Zoom or Teams call is using the microphone, Jarvis switches its
+own microphone and voice off (the HUD says so), so it doesn't hear the call or talk over
+it; announcements show in the HUD instead of being spoken. When the call ends, whatever was on comes back on; anything
+you switch back on yourself during the call is left alone. Detection uses Windows' own
+"microphone in use" list, so it works with the Zoom and Teams desktop apps (not calls in a
+browser tab). Teams can keep the microphone for up to a minute after you hang up.
+`[meetings]` sets the apps; `enabled = false` turns it off.
+
 **Mini window and STOP.** Whenever the HUD page isn't the window in front (another
 app is, the browser is minimized, or no HUD page is open), a small always-on-top
 window shows Jarvis's state (standing by / listening / thinking / speaking, with what
