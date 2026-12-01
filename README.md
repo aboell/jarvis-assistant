@@ -20,7 +20,10 @@ Windows only: several features (Phone Link texts, SyncBack, media keys, Edge pro
 
 1. Install [uv](https://docs.astral.sh/uv/) and a local model server: [LM Studio](https://lmstudio.ai) (start
    its server: `lms server start`) or [Ollama](https://ollama.com). Load a model that supports tool calling,
-   and an embedding model for memory search (e.g. `nomic-embed-text`).
+   and an embedding model for memory search (e.g. `nomic-embed-text`). Give the model a **context length of
+   16k** (Jarvis's instructions and tools alone are ~4,500 tokens): in Ollama, tray icon > Settings > Context
+   length (or `OLLAMA_CONTEXT_LENGTH=16384`), then restart it; in LM Studio, set it when loading the model.
+   SETUP's TEST checks this.
 2. Run `Start-Jarvis.cmd`. The first time, it installs the Python packages (`uv sync`) and downloads the
    voice models into `models/` (speech recognition, the voice and the wake word, a few hundred MB), which
    takes a few minutes; after that Jarvis starts offline. The HUD opens in its own window and, the first

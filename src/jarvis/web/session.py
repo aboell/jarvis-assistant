@@ -67,7 +67,9 @@ def _text_session(cfg, ctl: Controller, hub: Hub, server: WebServer, stop: threa
                 reply = agent.ask(text, on_text=lambda d: hub.publish({"type": "delta", "text": d}))
         except Exception as e:
             log.exception("agent failed")
-            reply = f"Sorry, something went wrong: {e}"
+            from ..agent import explain_llm_error
+
+            reply = explain_llm_error(e) or f"Sorry, something went wrong: {e}"
         hub.publish({"type": "assistant", "text": reply, "backend": agent.last_backend,
                      "seconds": round(time.perf_counter() - t0, 2)})
         hub.publish({"type": "state", "status": "idle", "detail": ""})

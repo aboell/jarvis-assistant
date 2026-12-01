@@ -365,7 +365,9 @@ def _session(cfg, wake: bool, ui, stop: threading.Event, ctl=None, hub=None) -> 
         except Exception as e:
             log.exception("agent failed")
             ui.set("error", str(e)[:100])
-            reply = "Sorry, I couldn't reach my language model."
+            from ..agent import explain_llm_error
+
+            reply = explain_llm_error(e) or "Sorry, I couldn't reach my language model."
             console.print(f"[red]{e}[/]")
         log.info("turn %.2fs via %s", time.perf_counter() - t0, agent.last_backend)
         streamed = "".join(spoken).strip()

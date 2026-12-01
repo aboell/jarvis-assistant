@@ -397,7 +397,7 @@
     $("backends").innerHTML = backendState.map((b) => `
       <div class="backend ${b.active ? "active" : ""}" title="${esc(b.detail || b.status || "")}">
         <span class="dot ${STATUS_DOT[b.status] || ""}"></span>
-        <div class="name">${LABEL[b.name] || b.name}<small>${esc(b.model)}${SHORT[b.status] ? " · " + SHORT[b.status] : ""}</small></div>
+        <div class="name">${esc(b.label || LABEL[b.name] || b.name)}<small>${esc(b.model)}${SHORT[b.status] ? " · " + SHORT[b.status] : ""}</small></div>
         <span class="st">${b.active ? "IN USE" : (b.status || "").toUpperCase()}</span>
       </div>`).join("");
     renderIntelMini();

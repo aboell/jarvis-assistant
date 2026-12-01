@@ -94,7 +94,40 @@ def probe(url: str, model: str = "") -> dict:
         out.update(ok=True, seconds=round(time.time() - t0, 1), reply=text.strip()[:60])
     except Exception as e:  # noqa: BLE001
         out.update(ok=False, error=f"{model} didn't answer ({type(e).__name__}).")
+        return out
+    ctx = loaded_context(url, model)      # the test question is tiny; a real one is ~5,000 tokens and up
+    if ctx:
+        out["context"] = ctx
+        if ctx < MIN_CONTEXT:
+            from .agent import CONTEXT_HELP
+
+            out.update(ok=False, error=f"{model} answered, but it's loaded with only {ctx:,} tokens of context. "
+                                       f"Jarvis needs at least {MIN_CONTEXT:,} (16k is best). {CONTEXT_HELP} "
+                                       "Then click TEST again.")
     return out
+
+
+MIN_CONTEXT = 8192     # instructions + tools are ~4,500 tokens on a fresh install; the rest is the conversation
+
+
+def loaded_context(url: str, model: str) -> int | None:
+    """The context length the server gave `model` (Ollama /api/ps, LM Studio /api/v0/models), if it says."""
+    root = url.rstrip("/").removesuffix("/v1")
+    try:                                                     # Ollama
+        r = httpx.get(root + "/api/ps", timeout=3)
+        if r.status_code == 200:
+            for m in r.json().get("models", []):
+                if model in (m.get("name"), m.get("model")) and m.get("context_length"):
+                    return int(m["context_length"])
+    except Exception:  # noqa: BLE001
+        pass
+    try:                                                     # LM Studio
+        r = httpx.get(f"{root}/api/v0/models/{model}", timeout=3)
+        if r.status_code == 200 and r.json().get("loaded_context_length"):
+            return int(r.json()["loaded_context_length"])
+    except Exception:  # noqa: BLE001
+        pass
+    return None
 
 
 def save(ans: dict) -> dict:

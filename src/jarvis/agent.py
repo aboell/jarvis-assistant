@@ -102,6 +102,39 @@ STYLE_VOICE = (
 )
 
 
+KNOWN_PORTS = {11434: "OLLAMA", 1234: "LM STUDIO"}
+CONTEXT_HELP = ("In Ollama: right-click its tray icon, Settings, set Context length to 16k, then restart Ollama "
+                "(or set OLLAMA_CONTEXT_LENGTH=16384). In LM Studio: load the model with a context length of "
+                "16384 or more.")
+
+
+def backend_label(base_url: str, tunnel: dict | None = None) -> str:
+    """What the HUD calls a model server: which program, and where it runs ("OLLAMA · THIS PC")."""
+    from urllib.parse import urlparse
+
+    u = urlparse(base_url)
+    port = u.port or (443 if u.scheme == "https" else 80)
+    tunnel = tunnel or {}
+    if tunnel.get("ssh_host") and port == int(tunnel.get("local_port", 11435)):
+        kind = KNOWN_PORTS.get(int(tunnel.get("remote_port", 11434)), "AI SERVER")
+        return f"{kind} · VIA SSH {tunnel['ssh_host'].upper()}"
+    host = (u.hostname or "").lower()
+    where = "THIS PC" if host in ("localhost", "::1") or host.startswith("127.") else host.upper()
+    return f"{KNOWN_PORTS.get(port, 'AI SERVER')} · {where}"
+
+
+def explain_llm_error(e: Exception) -> str | None:
+    """A spoken explanation for model-server errors with a known fix (None: no special advice)."""
+    text = str(e).lower()
+    if "context length" in text or "context window" in text or "exceeds the context" in text:
+        return ("My AI model's context length is too small for my instructions, so it refused the question. "
+                "It needs about 16 thousand tokens. In Ollama's settings, set Context length to 16k and restart "
+                "Ollama. In LM Studio, load the model with a longer context length.")
+    if "does not support tools" in text:
+        return "That AI model can't use tools, which I need. Pick a model that supports tool calling in SETTINGS > SETUP."
+    return None
+
+
 class _SlowBackend(Exception):
     """The backend didn't start answering within the first-token timeout."""
 
@@ -338,6 +371,9 @@ class Agent:
                     self._warmed_on = date.today()
             except Exception as e:
                 log.warning("LLM warm-up of %s failed: %s", name, e)
+                advice = explain_llm_error(e)
+                if advice:     # tell the HUD at startup, before the first question fails
+                    self._emit({"type": "notice", "text": advice})
         if self.backends and self.cfg.llm.ollama_context:
             self.start_keep_warm()
         if self.claude:
@@ -466,6 +502,7 @@ class Agent:
                 if busy:
                     status, detail = "busy", busy
             out.append({"name": name, "model": model, "status": status, "detail": detail,
+                        "label": backend_label(base, self.cfg.llm.tunnel if name == "primary" else None),
                         "active": name == self.last_backend})
         if self.claude:
             st = self.claude.status()

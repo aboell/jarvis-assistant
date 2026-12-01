@@ -106,3 +106,25 @@ def test_probe_lists_models_and_tests_one(monkeypatch):
     assert sw.probe("http://localhost:1234/v1") == {"models": ["a", "b"]}
     out = sw.probe("http://localhost:1234/v1", "a")
     assert out["ok"] and out["reply"] == "ready"
+
+
+def test_test_flags_a_too_small_context(monkeypatch):
+    class R:
+        def __init__(self, data, code=200):
+            self.data, self.status_code = data, code
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return self.data
+
+    def get(url, timeout):
+        if url.endswith("/api/ps"):
+            return R({"models": [{"name": "qwen3.5:4b", "context_length": 4096}]})
+        return R({"data": [{"id": "qwen3.5:4b"}]})
+
+    monkeypatch.setattr(sw.httpx, "get", get)
+    monkeypatch.setattr(sw.httpx, "post", lambda url, timeout, json: R({"choices": [{"message": {"content": "ready"}}]}))
+    out = sw.probe("http://localhost:11434/v1", "qwen3.5:4b")
+    assert out["ok"] is False and out["context"] == 4096 and "16k" in out["error"]
