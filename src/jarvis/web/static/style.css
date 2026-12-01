@@ -755,3 +755,16 @@ select.cfg-in { width: auto; }
 .su-group { display: grid; gap: 6px; border: 1px solid var(--line); padding: 10px 12px; }
 .su-group > b { font-size: 12px; letter-spacing: .14em; color: var(--cyan-soft); }
 .su-sum { margin: 0; padding-left: 18px; font-size: 12px; line-height: 1.7; }
+
+/* model details (modelinfo.js): SETUP's AI step and SETTINGS > llm > CHECK AI MODELS */
+.cfg-models { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 4px 0 16px; }
+.cfg-models .cfg-help { margin: 0; flex: 1 1 260px; }
+.mi-list { flex-basis: 100%; display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(300px, 440px)); }
+.mi { border: 1px solid var(--line); padding: 10px 12px; display: grid; gap: 3px; font-size: 12px; min-width: 0; }
+.mi-title { font-size: 11px; letter-spacing: .16em; color: var(--cyan); margin-bottom: 4px; }
+.mi-row { display: flex; justify-content: space-between; gap: 12px; }
+.mi-row span { color: var(--dim); }
+.mi-row b { font-weight: 500; text-align: right; overflow-wrap: anywhere; }
+.mi-row.bad b { color: var(--red); }
+.mi-warn { color: var(--amber); margin-top: 4px; line-height: 1.5; }
+#su-model-info .mi { margin-top: 4px; }

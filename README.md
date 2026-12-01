@@ -34,6 +34,23 @@ Windows only: several features (Phone Link texts, SyncBack, media keys, Edge pro
 
 Every integration (calendar, email, home devices, media servers) stays off until its section is filled in.
 
+### Ollama or LM Studio
+
+Either works; SETUP fills these in for you. For reference (SETTINGS > llm):
+
+| | Ollama | LM Studio |
+|---|---|---|
+| `base_url` on this PC | `http://localhost:11434/v1` | `http://localhost:1234/v1` |
+| `base_url` on another computer | `http://<its address>:11434/v1` | `http://<its address>:1234/v1` (turn on "Serve on Local Network") |
+| `model` | as `ollama list` shows it, e.g. `qwen3:8b` | the model's identifier, e.g. `qwen/qwen3-8b` |
+| Context length (16k) | tray icon > Settings > Context length, or `OLLAMA_CONTEXT_LENGTH=16384`; SETUP's TEST can make a 16k copy of the model | set Context Length when loading the model |
+| `[llm.tunnel]` `remote_port` (SSH) | `11434` | `1234` |
+| `ollama_context` | the server's context length (only used with a fallback) | `0` |
+
+Over SSH, `base_url` is `http://127.0.0.1:<local_port>/v1` (e.g. `11435`), and `ssh <ssh_host>` must work from
+this PC without a password: create a key with `ssh-keygen -t ed25519`, add the host to
+`C:\Users\<you>\.ssh\config`, and put the key's `.pub` line in the server's `~/.ssh/authorized_keys`.
+
 ## Run
 
 `Start-Jarvis.cmd` starts voice, the "hey jarvis" wake word and the HUD. With `[llm.tunnel]`, Jarvis opens

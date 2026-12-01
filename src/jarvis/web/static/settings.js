@@ -10,7 +10,7 @@
   const saveBtn = $("cfg-save"), discardBtn = $("cfg-discard"), rawBtn = $("cfg-raw-btn"), restartBtn = $("cfg-restart");
 
   let snap = null, work = null, orig = "", schema = new Map(), current = null, rawMode = false, rawText = "";
-  let loaded = false;
+  let loaded = false, modelsHtml = "";
 
   const clone = (x) => JSON.parse(JSON.stringify(x));
   const isObj = (v) => v && typeof v === "object" && !Array.isArray(v);
@@ -163,6 +163,11 @@
       return;
     }
     let html = head;
+    if (sec.key === "llm" || sec.key.startsWith("llm.") && sec.key !== "llm.claude") {
+      html += `<div class="cfg-models"><button class="btn" data-models>CHECK AI MODELS</button>
+        <span class="cfg-help">Asks the AI servers Jarvis is using now (the saved settings) about their models: size, context, memory, tools.</span>
+        <div class="mi-list" id="cfg-models-out"></div></div>`;
+    }
     if (sec.array) {
       html += v.map((item, n) => `<div class="cfg-item"><div class="cfg-item-head"><b>${esc(item.name || item.label || item.address || `#${n + 1}`)}</b>
           <button class="cfg-link danger" data-rmitem="${n}">remove</button></div>${tableFields(item, sec, sec.parts)}</div>`).join("");
@@ -235,6 +240,20 @@
       if (!arr.length) { const parent = getAt(sec.parts.slice(0, -1)); delete parent[sec.parts[sec.parts.length - 1]]; }
       changed();
     });
+    const models = body.querySelector("[data-models]"), modelsOut = $("cfg-models-out");
+    if (modelsOut && modelsHtml) modelsOut.innerHTML = modelsHtml;           // keep the last check across redraws
+    if (models) models.onclick = async () => {
+      models.disabled = true; modelsOut.innerHTML = `<div class="cfg-help">Asking…</div>`;
+      try {
+        const list = await J.api("/api/llm/models");
+        const role = { primary: "MAIN", fallback: "FALLBACK" };
+        modelsHtml = list.length ? list.map((d) => J.modelInfoHtml(d, `${role[d.role] || d.role} · ${d.label || ""}`)).join("")
+          : `<div class="cfg-help">No AI server is configured yet.</div>`;
+      } catch (e) {
+        modelsHtml = `<div class="mi-warn">Couldn't ask: ${esc(e.message || e)}</div>`;
+      }
+      modelsOut.innerHTML = modelsHtml; models.disabled = false;
+    };
     const addItem = body.querySelector("[data-additem]");
     if (addItem) addItem.onclick = () => { getAt(sec.parts).push(blank(sec)); changed(); };
     const rmSec = body.querySelector("[data-rmsec]");

@@ -151,6 +151,8 @@ class WebServer:
             web.get("/api/setup", self.setup_get),
             web.post("/api/setup/probe", self.setup_probe),
             web.post("/api/setup", self.setup_post),
+            web.post("/api/setup/model-info", self.setup_model_info),
+            web.get("/api/llm/models", self.llm_models),
             web.static("/static", STATIC),
         ])
         self._runner = web.AppRunner(app, access_log=None)
@@ -294,6 +296,42 @@ class WebServer:
         log.warning("setup probe %s %s -> %s", url, model or "(models)",
                     out.get("error") or f"{len(out.get('models', []))} models" + (", answered" if out.get("ok") else ""))
         return web.json_response(out)
+
+    async def setup_model_info(self, request):
+        """SETUP: details of the model picked (own network only, read-only)."""
+        from .. import llm_info, setup_wizard
+        from ..config import ConfigError
+
+        body = await request.json()
+        try:
+            url = setup_wizard._check_url(str(body.get("url", "")))
+        except ConfigError as e:
+            return web.json_response({"error": str(e)})
+        return web.json_response(await asyncio.to_thread(llm_info.describe, url, str(body.get("model", ""))))
+
+    async def llm_models(self, request):
+        """SETTINGS: the AI servers Jarvis is using now, and what each says about its model (read-only)."""
+        from .. import llm_info
+        from ..agent import backend_label
+
+        agent = self.ctl.agent
+        if agent is not None:
+            backends = [(n, str(c.base_url), m) for n, c, m, _ in agent.backends]
+        else:
+            llm = self.cfg.llm
+            backends = [("primary", llm.base_url, llm.model)]
+            fb = (self.cfg.raw.get("llm", {}) or {}).get("fallback") or {}
+            if fb.get("base_url"):
+                backends.append(("fallback", fb["base_url"], fb.get("model", "")))
+
+        def run():
+            out = []
+            for name, url, model in backends:
+                d = llm_info.describe(url, model)
+                d.update(role=name, label=backend_label(url, self.cfg.llm.tunnel if name == "primary" else None))
+                out.append(d)
+            return out
+        return web.json_response(await asyncio.to_thread(run))
 
     async def setup_post(self, request):
         from .. import restart, setup_wizard

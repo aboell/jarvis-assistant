@@ -61,16 +61,19 @@
     if (A.ai === "claude") return `<p class="su-note">Jarvis will ask Claude first. Add a local server later in SETTINGS for speed and for when you're offline.</p>`;
     let where = "";
     if (A.ai === "local") where = `<div class="su-row">${radio("server", "lmstudio", "LM Studio")}${radio("server", "ollama", "Ollama")}${radio("server", "other", "Other")}</div>`
-      + (A.server === "other" ? field("Address", text("url", "http://localhost:1234/v1")) : "");
+      + (A.server === "other" ? field("Address", text("url", "http://localhost:1234/v1"),
+        "Ollama is http://localhost:11434/v1, LM Studio http://localhost:1234/v1; another program: its OpenAI-compatible address.") : "");
     if (A.ai === "network") where = field("Address", text("url", "http://192.168.1.20:11434/v1"), "Ollama is …:11434/v1, LM Studio …:1234/v1.");
-    if (A.ai === "ssh") where = field("SSH host", text("ssh_host", "a name from your ~/.ssh/config"))
-      + `<div class="su-row">${field("Port on that computer", text("remote_port"))}${field("Port here", text("local_port"))}</div>`;
+    if (A.ai === "ssh") where = field("SSH host", text("ssh_host", "a name from your ~/.ssh/config"),
+        "A Host entry in C:\\Users\\<you>\\.ssh\\config. Test it first: ssh <host> hostname should answer without a password.")
+      + `<div class="su-row">${field("Port on that computer", text("remote_port"), "Ollama 11434, LM Studio 1234.")}${field("Port here", text("local_port"), "Any free port, e.g. 11435.")}</div>`;
     const canTest = A.ai !== "ssh";
     const opts = models.map((m) => `<option ${m === A.model ? "selected" : ""}>${esc(m)}</option>`).join("");
     return where + (canTest ? `<div class="su-row"><button class="btn" id="su-find">FIND MODELS</button>
         ${models.length ? `<select class="cfg-in" data-k="model">${opts}</select><button class="btn" id="su-test">TEST</button>` : ""}</div>
-        <div class="su-note" id="su-ai-result">${tested ? esc(tested) : ""}</div>`
-      : field("Model name", text("model", "e.g. qwen3:8b"), "It's checked after the restart, once the SSH link is up."));
+        <div class="su-note" id="su-ai-result">${tested ? esc(tested) : ""}</div>
+        ${models.length && A.model ? `<div id="su-model-info">${J.modelInfoHtml(details[A.url + "|" + A.model])}</div>` : ""}`
+      : field("Model name", text("model", "e.g. qwen3:8b"), "Exactly as that computer lists it: Ollama as `ollama list` shows (e.g. qwen3:8b), LM Studio its model identifier. Give it a 16k context there. It's checked after the restart, once the SSH link is up."));
   }
   function checkAi() {
     if (A.ai === "claude") return "";
@@ -166,7 +169,25 @@
         return;
       }
       $("su-ai-result").textContent = tested;
+      delete details[A.url + "|" + A.model];          // it's loaded now: ask again
+      showInfo();
     };
+    const pick = box.querySelector('select[data-k="model"]');
+    if (pick) pick.addEventListener("change", showInfo);
+    showInfo();
+  }
+
+  // the picked model's details (size, context, tools…), asked once per model; read-only
+  const details = {};
+  async function showInfo() {
+    const el = $("su-model-info");
+    if (!el || !A.model) return;
+    const key = A.url + "|" + A.model;
+    if (!details[key]) {
+      el.innerHTML = `<div class="su-note">Reading ${esc(A.model)}'s details…</div>`;
+      details[key] = await post("/api/setup/model-info", { url: A.url, model: A.model });
+    }
+    if ($("su-model-info") && A.url + "|" + A.model === key) $("su-model-info").innerHTML = J.modelInfoHtml(details[key]);
   }
 
   // Never leaves the window waiting forever: a timeout, a dropped connection or a non-JSON reply

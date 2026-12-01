@@ -1,10 +1,17 @@
 # Jarvis configuration. Copy to config.toml and edit; config.toml is git-ignored.
 
 [llm]
-# Must point at a LOCAL model server (LM Studio by default). Jarvis refuses to
-# start if this resolves to a public internet address, so it can never fall
-# back to a cloud AI provider by accident.
+# The AI model server Jarvis talks to. It must be on this PC or your own network: Jarvis refuses a public
+# internet address, so it can never fall back to a cloud AI provider by accident.
+#   Ollama on this PC: http://localhost:11434/v1   LM Studio on this PC: http://localhost:1234/v1
+#   Another computer: the same with its address, e.g. http://192.168.1.20:11434/v1
+#   Over SSH ([llm.tunnel]): http://127.0.0.1:<local_port>/v1, e.g. http://127.0.0.1:11435/v1
 base_url = "http://localhost:1234/v1"
+# The model's name exactly as the server lists it. Pick one that supports tool calling.
+#   Ollama: as shown by `ollama list`, e.g. "qwen3:8b" (a "-16k" copy if SETUP made one).
+#   LM Studio: the model's identifier in My Models / the server tab, e.g. "qwen/qwen3-8b".
+# Give it a context length of 16k: Ollama tray icon > Settings > Context length (SETUP's TEST can make a
+# 16k copy for you); LM Studio: set Context Length when loading the model.
 model = "gemma-4-e4b-it"
 temperature = 0.4
 max_tool_rounds = 6
@@ -16,7 +23,8 @@ history_char_budget = 18000
 allow_non_local_llm = false
 # "none" turns off the model's hidden "thinking" step: ~10x faster replies,
 # which matters for voice. Try "low" or "medium" if it makes poor decisions;
-# "" uses the server default.
+# "" uses the server default. Works with both Ollama and LM Studio; models that
+# don't think ignore it.
 reasoning_effort = "none"
 
 # With [llm.fallback] set: if the main server hasn't started answering within
@@ -24,21 +32,25 @@ reasoning_effort = "none"
 # the fallback, then skip the main server for slow_backoff_seconds. 0 = never.
 first_token_timeout = 6.0
 slow_backoff_seconds = 30
-# Ollama only: don't use the server when another job has it loaded with a
-# different model or context size (avoids forcing reloads that disrupt that job).
-# Set to the server's OLLAMA_CONTEXT_LENGTH; 0 = no check.
+# Ollama only (LM Studio: leave 0). With [llm.fallback] set, don't use the server
+# when another job has it loaded with a different model or context size (avoids
+# forcing reloads that disrupt that job). Set to the server's OLLAMA_CONTEXT_LENGTH;
+# 0 = no check.
 ollama_context = 0
 
-# Optional: reach a model server that only listens on its own localhost via SSH.
+# Optional: reach a model server on another computer that only listens on its own localhost, through SSH.
+# Jarvis runs: ssh -N -L 127.0.0.1:<local_port>:127.0.0.1:<remote_port> <ssh_host>. Set base_url to
+# http://127.0.0.1:<local_port>/v1. `ssh <ssh_host>` must work without a password (an SSH key).
 # [llm.tunnel]
-# ssh_host = "gpu-box"     # an entry in ~/.ssh/config
-# local_port = 11435
-# remote_port = 11434
+# ssh_host = "gpu-box"     # a Host entry in ~/.ssh/config (C:\Users\<you>\.ssh\config)
+# local_port = 11435       # a free port on this PC (not 11434 or 1234 if those servers run here too)
+# remote_port = 11434      # the server's port on that computer: Ollama 11434, LM Studio 1234
 
-# Optional: a second local server to use when the primary is unreachable.
+# Optional: a second server for when the main one is unreachable or busy, usually Ollama or LM Studio
+# on this PC.
 # [llm.fallback]
-# base_url = "http://localhost:1234/v1"
-# model = "gemma-4-e4b-it"
+# base_url = "http://localhost:1234/v1"   # Ollama: http://localhost:11434/v1, LM Studio: http://localhost:1234/v1
+# model = "gemma-4-e4b-it"                # as the server lists it (`ollama list`, or LM Studio's identifier)
 # reasoning_effort = "none"
 
 # Optional Claude tier via the Claude Code CLI and your claude.ai subscription
