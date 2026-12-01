@@ -93,7 +93,9 @@ class WebServer:
     def start(self) -> None:
         self._thread = threading.Thread(target=self._run, daemon=True, name="web")
         self._thread.start()
-        self.ready.wait(10)
+        for _ in range(100):           # up to 10 s; stop waiting at once if the server thread died (port taken)
+            if self.ready.wait(0.1) or not self._thread.is_alive():
+                break
         try:   # read every home device in the background, so the HOME screen opens with a ready snapshot
             from ..tools import home_history, home_view
 

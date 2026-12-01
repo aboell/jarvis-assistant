@@ -76,12 +76,31 @@ def _text_session(cfg, ctl: Controller, hub: Hub, server: WebServer, stop: threa
     watcher.stop()
 
 
+def _jarvis_already_running(port: int) -> bool:
+    """Is a Jarvis HUD already answering on this port?"""
+    import urllib.request
+
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/alive", timeout=1.5) as r:
+            return r.status == 200
+    except Exception:
+        return False
+
+
 def run_web(cfg, voice: bool = True, wake: bool = True, overlay: bool = False,
             open_browser: bool = True, port: int = 8765) -> None:
+    if _jarvis_already_running(port):
+        console.print(f"[red]Jarvis is already running[/] (its HUD is at http://127.0.0.1:{port}/). Close that one "
+                      "first: its window, or jarvis.exe in Task Manager. Two copies would both listen and answer.")
+        raise SystemExit(1)
     hub = Hub()
     ctl = Controller(hub, voice_enabled=voice)
     server = WebServer(cfg, hub, ctl, port=port)
     server.start()
+    if not server.ready.is_set():
+        console.print(f"[red]The HUD couldn't start on port {port}[/] (another program is using it?). "
+                      f"Start Jarvis with a different port, e.g. Start-Jarvis.cmd --web --port {port + 1}")
+        raise SystemExit(1)
     url = f"{server.url}"
     console.print(f"[bold cyan]Jarvis HUD:[/] {url}  [dim](this PC only)[/]")
     if open_browser:

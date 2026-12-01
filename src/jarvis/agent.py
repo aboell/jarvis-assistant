@@ -123,10 +123,15 @@ def backend_label(base_url: str, tunnel: dict | None = None) -> str:
     return f"{KNOWN_PORTS.get(port, 'AI SERVER')} · {where}"
 
 
+def is_context_error(e: Exception) -> bool:
+    text = str(e).lower()
+    return "context length" in text or "context window" in text or "exceeds the context" in text
+
+
 def explain_llm_error(e: Exception) -> str | None:
     """A spoken explanation for model-server errors with a known fix (None: no special advice)."""
     text = str(e).lower()
-    if "context length" in text or "context window" in text or "exceeds the context" in text:
+    if is_context_error(e):
         return ("My AI model's context length is too small for my instructions, so it refused the question. "
                 "It needs about 16 thousand tokens. In Ollama's settings, set Context length to 16k and restart "
                 "Ollama. In LM Studio, load the model with a longer context length.")
@@ -371,6 +376,14 @@ class Agent:
                     self._warmed_on = date.today()
             except Exception as e:
                 log.warning("LLM warm-up of %s failed: %s", name, e)
+                if self._grow_context(name, e):    # Ollama with too little context: fixed, warm the new copy
+                    try:
+                        backend = next(b for b in self.backends if b[0] == name)
+                        self._warm(backend, self._warm_prefixes() if name == "primary" else [(self.voice, False)])
+                        continue
+                    except Exception as e2:  # noqa: BLE001
+                        e = e2
+                        log.warning("LLM warm-up of %s failed again: %s", name, e)
                 advice = explain_llm_error(e)
                 if advice:     # tell the HUD at startup, before the first question fails
                     self._emit({"type": "notice", "text": advice})
@@ -541,6 +554,46 @@ class Agent:
         self._ps_cache = (now, reason)
         return reason
 
+    def _grow_context(self, name: str, err: Exception) -> bool:
+        """The model refused for lack of context and the server is Ollama: make a 16k copy of the model
+        (shares its files), switch to it and save that in config.toml. Tried once per backend."""
+        if not is_context_error(err):
+            return False
+        tried = self.__dict__.setdefault("_grow_tried", set())
+        if name in tried:
+            return False
+        tried.add(name)
+        i = next((n for n, b in enumerate(self.backends) if b[0] == name), None)
+        if i is None:
+            return False
+        _, client, model, effort = self.backends[i]
+        url = str(client.base_url).rstrip("/")
+        try:
+            import httpx
+
+            from . import config_editor
+            from .setup_wizard import WANT_CONTEXT, ollama_with_context
+
+            if httpx.get(url.removesuffix("/v1") + "/api/version", timeout=3).status_code != 200:
+                return False                                  # not Ollama: only the explanation helps
+            new = ollama_with_context(url, model, WANT_CONTEXT)
+        except Exception as e:  # noqa: BLE001
+            log.warning("couldn't give %s a bigger context: %s", model, e)
+            return False
+        self.backends[i] = (name, client, new, effort)
+        key = "llm.model" if name == "primary" else "llm.fallback.model"
+        if name == "primary":
+            self.cfg.llm.model = new
+        try:
+            config_editor.apply_changes({key: new})
+        except Exception as e:  # noqa: BLE001
+            log.warning("switched to %s but couldn't save it in config.toml: %s", new, e)
+        log.warning("context too small for %s: switched to %s (%d tokens)", model, new, WANT_CONTEXT)
+        self._emit({"type": "notice", "text": f"Ollama gave {model} too little context for my instructions, so I made "
+                                              f"{new} with {WANT_CONTEXT // 1024}k (same model, no extra disk space) "
+                                              "and switched to it. It's saved in SETTINGS."})
+        return True
+
     def _open_stream(self, messages, schemas):
         """Start a streamed completion on the first backend that responds in time.
 
@@ -549,7 +602,7 @@ class Agent:
         """
         import time as _t
 
-        from openai import APIConnectionError, APITimeoutError
+        from openai import APIConnectionError, APITimeoutError, BadRequestError
 
         llm = self.cfg.llm
         mode = self.mode
@@ -574,7 +627,13 @@ class Agent:
                     continue
             timeout = llm.first_token_timeout if (auto and is_primary and has_fallback and llm.first_token_timeout) else None
             try:
-                stream = self._start(client, model, effort, messages, schemas, timeout)
+                try:
+                    stream = self._start(client, model, effort, messages, schemas, timeout)
+                except BadRequestError as e:
+                    if not self._grow_context(name, e):
+                        raise
+                    model = next(b[2] for b in self.backends if b[0] == name)
+                    stream = self._start(client, model, effort, messages, schemas, timeout)
                 if name != self.last_backend:
                     log.warning("LLM backend switched to %s (%s)", name, model)
                 self.last_backend = name
