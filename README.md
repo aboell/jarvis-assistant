@@ -76,9 +76,18 @@ process** for the whole session instead of starting the CLI per question
 questions say a short "Let me check" within ~0.4-1.7 s and finish in ~3.5 s.
 Turns answered by local models are recapped to Claude on its next turn, and the
 session restarts on crash, date change, `/reset`, or after `max_session_turns`.
-`prefer = "claude"` (or the HUD's **Claude first (speed)** switch) makes AUTO
-ask Claude first with the local models as backup; `"local"` (default) keeps
-Claude as the last resort. Speed-first uses your plan's usage on every question.
+
+**AUTO's order.** `[llm] order` lists which AI AUTO asks first and which next when
+one fails or isn't available: `"local"` (your model server and its fallback),
+`"claude"` and `"chatgpt"`. The default `["local", "claude", "chatgpt"]` uses the
+cloud only when your own models are unavailable; `["claude", "local"]` asks
+Claude first for speed, with your models as backup (cloud-first uses your plan's
+usage on every question). Tiers that aren't enabled are skipped; one left out is
+never used by AUTO, though you can still pick it in the HUD. The HUD's
+**Claude first (speed)** switch moves Claude to the front of the order (or back
+after your models), and the Intelligence panel shows the current order. Configs
+from before `order` existed still work: each tier's old `prefer` /
+`auto_fallback` are turned into the same order.
 
 **Claude model and fast mode.** The HUD's CLAUDE MODEL picker switches between
 Haiku, Sonnet (default) and Opus (Opus 5.5); the warm session restarts with the
@@ -106,8 +115,8 @@ environment), Codex's own tools (shell, browser, computer use, image generation,
 web search) switched off, a read-only sandbox, your own `~/.codex/config.toml`
 ignored, and Jarvis's tools offered through the same local tool bridge Claude
 uses. Pick **CHATGPT** in the HUD (the button appears once it's enabled), or
-let AUTO use it when the local models are unavailable (after Claude, if that's
-on too); `prefer = "chatgpt"` makes AUTO ask it first. `reasoning_effort = "low"`
+let AUTO use it where it sits in `[llm] order` (by default after your models and
+Claude). `reasoning_effort = "low"`
 keeps spoken answers quick. Each question starts Codex afresh, so expect a few
 seconds more than Claude's warm session. SETUP offers it as an AI choice.
 

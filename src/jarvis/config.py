@@ -46,13 +46,16 @@ class LLMConfig:
     # the fallback instead of forcing Ollama to swap/reload and disrupting them.
     # Set to the server's OLLAMA_CONTEXT_LENGTH; 0 disables the check.
     ollama_context: int = 0
+    # AUTO's order: "local" (the AI server + its fallback), "claude", "chatgpt". Empty = worked out from
+    # the older per-tier prefer / auto_fallback settings (local first, then Claude, then ChatGPT).
+    order: list = field(default_factory=list)
     # Optional Claude tier via the Claude Code CLI and the user's claude.ai
     # subscription (no API key; counts against plan usage limits):
-    # {"enabled": true, "model": "sonnet", "auto_fallback": true, "max_turns": 8, "timeout": 150}
+    # {"enabled": true, "model": "sonnet", "max_turns": 8, "timeout": 150}
     claude: dict = field(default_factory=dict)
     # Optional ChatGPT tier via OpenAI's Codex CLI and the user's ChatGPT plan
     # (no API key; counts against plan usage limits):
-    # {"enabled": true, "model": "", "reasoning_effort": "low", "auto_fallback": true, "prefer": "local"}
+    # {"enabled": true, "model": "", "reasoning_effort": "low"}
     chatgpt: dict = field(default_factory=dict)
 
 

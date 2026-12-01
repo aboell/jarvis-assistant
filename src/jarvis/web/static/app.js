@@ -330,6 +330,9 @@
       if (b.dataset.mode === "claude") b.disabled = !settings.claude_available;
       if (b.dataset.mode === "chatgpt") b.hidden = !settings.chatgpt_available;    // shown only when enabled
     });
+    const ORDER_NAME = { local: "YOUR MODELS", claude: "CLAUDE", chatgpt: "CHATGPT" };
+    const order = settings.order || ["local"];
+    $("auto-order").textContent = order.length > 1 ? `AUTO ORDER: ${order.map((t) => ORDER_NAME[t] || t).join(" → ")}` : "";
     $("claude-first-toggle").checked = !!settings.claude_first;
     $("claude-first-toggle").disabled = !settings.claude_available;
     $("claude-first-row").style.display = settings.claude_available ? "" : "none";

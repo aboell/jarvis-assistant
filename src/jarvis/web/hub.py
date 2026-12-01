@@ -145,6 +145,8 @@ class Controller:
             "claude_fast": bool(self.agent and self.agent.claude and self.agent.claude.fast),
             "claude_fast_spent": round(self.agent.claude.fast_spent, 4) if (self.agent and self.agent.claude) else 0,
             "chatgpt_available": bool(self.agent and getattr(self.agent, "chatgpt", None)),
+            "order": [t for t in getattr(self.agent, "order", ["local"])
+                      if t == "local" or getattr(self.agent, t, None)] if self.agent else ["local"],
             "mic": self.mic_enabled.is_set(),
             "speak": self.speak_replies,
             "voice_available": self.voice_enabled,

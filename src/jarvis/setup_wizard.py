@@ -203,10 +203,13 @@ def save(ans: dict) -> dict:
         ch["llm.model"] = s("model")
     if ai == "claude" or ans.get("claude"):
         ch["llm.claude.enabled"] = True
-        ch["llm.claude.prefer"] = "claude" if ai == "claude" else "local"
     if ai == "chatgpt" or ans.get("chatgpt"):
         ch["llm.chatgpt.enabled"] = True
-        ch["llm.chatgpt.prefer"] = "chatgpt" if ai == "chatgpt" else "local"
+    if ai in ("claude", "chatgpt"):            # the chosen cloud AI first in AUTO, own models as backup
+        other = "chatgpt" if ai == "claude" else "claude"
+        ch["llm.order"] = [ai, "local", other]
+    elif ai in ("local", "network", "ssh"):
+        ch["llm.order"] = ["local", "claude", "chatgpt"]
     if ai == "ssh" and not s("ssh_host"):
         raise ConfigError("Give the SSH host (a name from your ~/.ssh/config).")
     if ai in ("local", "network", "ssh") and not s("model"):

@@ -123,6 +123,31 @@ def backend_label(base_url: str, tunnel: dict | None = None) -> str:
     return f"{KNOWN_PORTS.get(port, 'AI SERVER')} · {where}"
 
 
+TIERS = ("local", "claude", "chatgpt")
+
+
+def auto_order(llm) -> list[str]:
+    """The AUTO order: [llm] order if set (known names, no repeats), otherwise worked out from the older
+    per-tier settings: a tier with prefer = "<itself>" goes before the local models, one with
+    auto_fallback (default on) after them, Claude before ChatGPT."""
+    if getattr(llm, "order", None):
+        out = []
+        for t in (str(x).strip().lower() for x in llm.order):
+            if t in TIERS and t not in out:
+                out.append(t)
+        return out or ["local"]
+    first, after = [], []
+    for name in ("claude", "chatgpt"):
+        conf = getattr(llm, name, {}) or {}
+        if not conf.get("enabled"):
+            continue
+        if conf.get("prefer") == name:
+            first.append(name)
+        elif conf.get("auto_fallback", True):
+            after.append(name)
+    return [*first, "local", *after]
+
+
 def is_context_error(e: Exception) -> bool:
     text = str(e).lower()
     return "context length" in text or "context window" in text or "exceeds the context" in text
@@ -180,8 +205,6 @@ class Agent:
             from .claude_code import ClaudeCode
 
             self.claude = ClaudeCode(cc, tools, on_tool=lambda n, a, r: self.on_tool and self.on_tool(n, a, r))
-        # AUTO order: local-first (default) or Claude-first for speed (web toggle / config)
-        self.claude_first = bool(cc.get("prefer") == "claude")
         # Optional ChatGPT tier (user's ChatGPT plan via OpenAI's Codex CLI). Opt-in only.
         self.chatgpt = None
         gc = cfg.llm.chatgpt
@@ -189,7 +212,26 @@ class Agent:
             from .chatgpt_codex import CodexChatGPT
 
             self.chatgpt = CodexChatGPT(gc, tools, on_tool=lambda n, a, r: self.on_tool and self.on_tool(n, a, r))
-        self.chatgpt_first = bool(gc.get("prefer") == "chatgpt")
+        # AUTO: which AI to try first, then next ([llm] order); "local" = the AI server + its fallback
+        self.order = auto_order(cfg.llm)
+
+    # "Claude first" (HUD switch, voice, remote API) is a view onto the AUTO order
+    @property
+    def claude_first(self) -> bool:
+        return "claude" in self.order and ("local" not in self.order
+                                           or self.order.index("claude") < self.order.index("local"))
+
+    @claude_first.setter
+    def claude_first(self, first: bool) -> None:
+        rest = [t for t in self.order if t != "claude"]
+        if first:
+            self.order = ["claude", *rest]
+        else:
+            i = rest.index("local") + 1 if "local" in rest else len(rest)
+            self.order = [*rest[:i], "claude", *rest[i:]]
+
+    def _tier_ready(self, name: str) -> bool:
+        return name == "local" or bool(getattr(self, name, None))
         tools.complete = self.complete_text     # background write-ups (meeting notes) use the same models
 
     # ----- prompt -----
@@ -815,17 +857,18 @@ class Agent:
             return self._ask_claude(on_text)
         if self.mode == "chatgpt" and self.chatgpt:
             return self._ask_chatgpt(on_text)
-        if self.mode == "auto" and self.claude and self.claude_first:
-            # Speed-first: warm Claude session first, local models as backup.
-            try:
-                return self._ask_claude(on_text, raise_errors=True)
-            except Exception as e:
-                log.warning("Claude unavailable (%s); using local models", e)
-        elif self.mode == "auto" and self.chatgpt and self.chatgpt_first:
-            try:
-                return self._ask_chatgpt(on_text, raise_errors=True)
-            except Exception as e:
-                log.warning("ChatGPT unavailable (%s); using local models", e)
+        after: list[str] = []
+        if self.mode == "auto":
+            # AUTO: the tiers before "local" in [llm] order, then the local models, then the ones after
+            order = [t for t in self.order if self._tier_ready(t)]
+            if "local" in order:
+                cut = order.index("local")
+                before, after = order[:cut], order[cut + 1:]
+                reply = self._cloud_chain(before, on_text, last_resort=False)
+                if reply is not None:
+                    return reply
+            elif order:                                   # local models left out of AUTO on purpose
+                return self._cloud_chain(order, on_text, last_resort=True)
         schemas = self.tools.schemas()
         turn_start = len(self.history)          # history index just after this turn's user message
         seen: set[tuple[str, str]] = set()      # tool calls already made this turn (name, args)
@@ -837,19 +880,12 @@ class Agent:
             try:
                 content, tool_calls = self._complete(messages, [] if force_answer else schemas, on_text)
             except Exception as e:
-                # Every local backend failed. In AUTO, Claude then ChatGPT (if enabled) are the last resort.
-                if self.mode == "auto":
-                    use_claude = bool(self.claude and self.claude.auto_fallback)
-                    use_chatgpt = bool(self.chatgpt and self.chatgpt.auto_fallback)
-                    if use_claude:
-                        log.warning("Local models unavailable (%s); using Claude", e)
-                        try:
-                            return self._ask_claude(on_text, raise_errors=use_chatgpt)
-                        except Exception as e2:  # noqa: BLE001
-                            log.warning("Claude unavailable too (%s); using ChatGPT", e2)
-                    if use_chatgpt:
-                        log.warning("Local models unavailable (%s); using ChatGPT", e)
-                        return self._ask_chatgpt(on_text)
+                # Every local backend failed. In AUTO, the tiers after "local" in [llm] order come next.
+                if after:
+                    log.warning("Local models unavailable (%s); trying %s", e, ", ".join(after))
+                    reply = self._cloud_chain(after, on_text, last_resort=True)
+                    if reply is not None:
+                        return reply
                 raise
 
             if self.cancelled.is_set():
@@ -982,6 +1018,19 @@ class Agent:
             {"id": f"prefetch_{name}", "type": "function", "function": {"name": name, "arguments": args}}]})
         self.history.append({"role": "tool", "tool_call_id": f"prefetch_{name}", "content": result[:8000]})
         seen.add((name, _norm_args(args)))
+
+    def _cloud_chain(self, tiers: list[str], on_text, last_resort: bool) -> str | None:
+        """Ask Claude / ChatGPT in the given order until one answers. None if all failed, unless
+        `last_resort`: then the last one's "I couldn't reach ..." reply is returned."""
+        tiers = [t for t in tiers if t != "local" and self._tier_ready(t)]
+        for i, t in enumerate(tiers):
+            final = last_resort and i == len(tiers) - 1
+            ask = self._ask_claude if t == "claude" else self._ask_chatgpt
+            try:
+                return ask(on_text, raise_errors=not final)
+            except Exception as e:  # noqa: BLE001
+                log.warning("%s unavailable (%s); trying the next in the AUTO order", t, e)
+        return None
 
     def _ask_chatgpt(self, on_text, raise_errors: bool = False) -> str:
         """Answer the pending user turn with ChatGPT (the user's plan via the Codex CLI)."""

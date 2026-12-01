@@ -67,10 +67,15 @@ def describe(agent) -> str:
     mode = getattr(agent, "mode", "auto")
     if mode == "claude" and agent.claude:
         return f"I'm using Claude {agent.claude.model.capitalize()}."
+    if mode == "chatgpt" and getattr(agent, "chatgpt", None):
+        return "I'm using ChatGPT."
     if mode == "auto":
-        if agent.claude and agent.claude_first:
-            return "Automatic routing, Claude first, with the AI server and this PC as backup."
-        return "Automatic routing: the AI server first, this PC when it's busy."
+        names = {"local": "your own models", "claude": "Claude", "chatgpt": "ChatGPT"}
+        order = [names[t] for t in getattr(agent, "order", ["local"])
+                 if t in names and (t == "local" or getattr(agent, t, None))]
+        if len(order) <= 1:
+            return "Automatic routing: the AI server first, this PC when it's busy."
+        return "Automatic routing: " + ", then ".join(order) + "."
     return f"I'm using {LABELS.get(mode, mode)}."
 
 

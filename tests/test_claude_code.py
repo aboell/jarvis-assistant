@@ -82,7 +82,7 @@ def test_auto_uses_claude_only_when_all_local_fail():
     a = _agent()
     a.backends = [("primary", _DeadClient(), "big", ""), ("fallback", _DeadClient(), "small", "none")]
     assert a.ask("hi") == "from claude"
-    a.claude.auto_fallback = False
+    a.order = ["local"]                      # Claude left out of AUTO ([llm] order)
     a.mode = "auto"
     try:
         a.ask("again")

@@ -27,6 +27,13 @@ allow_non_local_llm = false
 # don't think ignore it.
 reasoning_effort = "none"
 
+# AUTO's order: which AI to ask first, and which next if it fails or isn't available. "local" is your own
+# model server (base_url, plus [llm.fallback] if set), "claude" is [llm.claude], "chatgpt" is [llm.chatgpt].
+# Ones not enabled are skipped; leave one out to never use it in AUTO (you can still pick it in the HUD).
+#   ["local", "claude", "chatgpt"]: your own models first, the cloud only when they're unavailable
+#   ["claude", "local"]: Claude first for speed and quality, your models as backup
+order = ["local", "claude", "chatgpt"]
+
 # With [llm.fallback] set: if the main server hasn't started answering within
 # this many seconds (GPU busy with other work, model reloading), cancel and use
 # the fallback, then skip the main server for slow_backoff_seconds. 0 = never.
@@ -59,11 +66,9 @@ ollama_context = 0
 # enabled = true
 # model = "sonnet"
 # fast = false           # Opus only; on a subscription it's paid from usage credits
-# auto_fallback = true
 # max_turns = 8
 # timeout = 150
 # persistent = true       # one warm Claude Code process: much faster after the first answer
-# prefer = "local"        # AUTO: "local" first, or "claude" first for speed
 
 # Optional ChatGPT tier via OpenAI's Codex CLI and your ChatGPT plan (Plus/Pro/Business; no API key, no
 # per-token bill: it counts against the plan's usage limits). Install: npm install -g @openai/codex, then
@@ -73,8 +78,6 @@ ollama_context = 0
 # enabled = true
 # model = ""                # "" = Codex's default for your plan, or a model name Codex lists
 # reasoning_effort = "low"  # minimal / low / medium / high: low keeps spoken answers quick
-# auto_fallback = true      # AUTO: use ChatGPT when the local models are unavailable (after Claude, if on)
-# prefer = "local"          # AUTO: "local" first, or "chatgpt" first
 # timeout = 150
 [assistant]
 name = "Jarvis"

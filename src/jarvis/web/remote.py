@@ -240,7 +240,8 @@ class RemoteServer:
                 {"type": "tool", "name": n, "args": a, "result": r[:600]})
         # follow the HUD's AI selection
         self._agent.mode = desk.mode
-        self._agent.claude_first = desk.claude_first
+        if getattr(desk, "order", None):
+            self._agent.order = list(desk.order)
         return self._agent
 
     def _ask_sync(self, text: str, prepare: bool = True, pos: dict | None = None, in_car: bool = False) -> dict:

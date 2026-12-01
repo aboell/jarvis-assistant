@@ -67,9 +67,14 @@ def test_ssh_and_claude_choices(cfg):
     d = tomllib.loads(cfg.read_text(encoding="utf-8"))
     assert d["llm"]["tunnel"] == {"ssh_host": "gpu-box", "local_port": 11435, "remote_port": 11434}
     assert d["llm"]["base_url"] == "http://localhost:11435/v1"
+    assert d["llm"]["order"] == ["local", "claude", "chatgpt"]
     sw.save(answers(ai="claude", model=""))
     d = tomllib.loads(cfg.read_text(encoding="utf-8"))
-    assert d["llm"]["claude"] == {"enabled": True, "prefer": "claude"} and "tunnel" in d["llm"]
+    assert d["llm"]["claude"] == {"enabled": True} and "tunnel" in d["llm"]
+    assert d["llm"]["order"] == ["claude", "local", "chatgpt"]
+    sw.save(answers(ai="chatgpt", model=""))
+    d = tomllib.loads(cfg.read_text(encoding="utf-8"))
+    assert d["llm"]["chatgpt"] == {"enabled": True} and d["llm"]["order"] == ["chatgpt", "local", "claude"]
 
 
 def test_bad_answers_are_refused(cfg):
