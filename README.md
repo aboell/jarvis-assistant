@@ -21,8 +21,10 @@ Windows only: several features (Phone Link texts, SyncBack, media keys, Edge pro
 1. Install [uv](https://docs.astral.sh/uv/) and a local model server: [LM Studio](https://lmstudio.ai) (start
    its server: `lms server start`) or [Ollama](https://ollama.com). Load a model that supports tool calling,
    and an embedding model for memory search (e.g. `nomic-embed-text`).
-2. In this folder: `uv sync`.
-3. Run `Start-Jarvis.cmd`. The HUD opens in your browser and, the first time, asks a few questions
+2. Run `Start-Jarvis.cmd`. The first time, it installs the Python packages (`uv sync`) and downloads the
+   voice models into `models/` (speech recognition, the voice and the wake word, a few hundred MB), which
+   takes a few minutes; after that Jarvis starts offline. The HUD opens in its own window and, the first
+   time, asks a few questions
    (**SETUP**): your name, which AI to use (it finds and tests the server), microphone and speaker, and
    whether to show your text messages. The answers go into `config.toml`; everything else is in the
    **SETTINGS** tab, each setting with a note on what it does.

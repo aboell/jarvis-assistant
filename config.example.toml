@@ -99,7 +99,7 @@ stt_compute_type = "int8"   # "float16" with cuda
 #   engine "kokoro": most natural. Voices: bm_george, bm_lewis, bm_daniel,
 #     bm_fable (British male), am_michael, am_adam (American male), and
 #     bf_/af_ female voices. ~3x faster than real time on this CPU.
-#   engine "piper": fastest. Voices in models/piper: en_GB-alan-medium,
+#   engine "piper": fastest (downloaded into models/ on first use): en_GB-alan-medium,
 #     en_GB-northern_english_male-medium, en_US-ryan-high
 tts_engine = "piper"
 tts_voice = "en_GB-alan-medium"

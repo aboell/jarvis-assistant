@@ -14,10 +14,6 @@ import numpy as np
 import sounddevice as sd
 
 from .. import pronounce
-from ..config import PROJECT_ROOT
-
-PIPER_DIR = PROJECT_ROOT / "models" / "piper"
-KOKORO_DIR = PROJECT_ROOT / "models" / "kokoro"
 
 
 _STAGE = (r"chuckles?|laughs?|sighs?|smirks?|grins?|winks?|coughs?|shrugs?|pauses?|clears throat|"
@@ -98,13 +94,9 @@ class _PiperEngine:
     def __init__(self, voice: str, speed: float):
         from piper import PiperVoice, SynthesisConfig
 
-        model = PIPER_DIR / f"{voice}.onnx"
-        if not model.exists():
-            raise FileNotFoundError(
-                f"Piper voice {voice!r} not found in {PIPER_DIR}. Download with:\n"
-                f"  .venv\\Scripts\\python.exe -m piper.download_voices --data-dir models/piper {voice}"
-            )
-        self.v = PiperVoice.load(model)
+        from .models import piper_voice
+
+        self.v = PiperVoice.load(piper_voice(voice))     # downloaded into models/piper the first time
         self.sample_rate = self.v.config.sample_rate
         # Piper's length_scale is duration: smaller = faster.
         self.syn = SynthesisConfig(length_scale=1.0 / max(speed, 0.1))
@@ -118,9 +110,9 @@ class _KokoroEngine:
     def __init__(self, voice: str, speed: float):
         from kokoro_onnx import Kokoro
 
-        model, voices = KOKORO_DIR / "kokoro-v1.0.onnx", KOKORO_DIR / "voices-v1.0.bin"
-        if not model.exists() or not voices.exists():
-            raise FileNotFoundError(f"Kokoro model files missing in {KOKORO_DIR}")
+        from .models import kokoro_files
+
+        model, voices = kokoro_files()                    # downloaded into models/kokoro the first time
         self.k = Kokoro(str(model), str(voices))
         self.voice = voice
         self.speed = speed

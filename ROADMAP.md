@@ -31,14 +31,16 @@ business or network is in this repository. Every personal detail lives in the us
   (this PC / network / SSH / Claude, with model discovery and a test), microphone and speaker, and the texts
   opt-in.
 - The HUD starts even when no AI server answers yet, so SETUP can be reached.
+- First run from a fresh copy: `Start-Jarvis.cmd` installs the packages (`uv sync`) and the voice models
+  (speech recognition, Piper or Kokoro voice, wake word) download into `models/` on first use; after that
+  Jarvis starts offline. Tested from a fresh copy with no config, packages or models.
 
 ## Next
 
 - Defaults in one place: `config.example.toml` as the base layer under `config.toml`, instead of defaults
   scattered through the code.
 - Opt-in review for other personal features (email announcements, home presence, camera alerts).
-- Install guide polish (`uv sync`, models download, a check-my-setup command), a licence, and notes on
-  integrations that use unofficial access.
+- A check-my-setup command, a licence, and notes on integrations that use unofficial access.
 
 ## Original order
 

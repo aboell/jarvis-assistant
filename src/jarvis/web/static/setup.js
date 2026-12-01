@@ -98,7 +98,7 @@
   }
 
   function done() {
-    if (saved) return `<p class="su-lead">Saved.</p><p class="su-note">${esc(saved.message || "")}</p>
+    if (saved) return `<p class="su-lead">Saved.</p>
       <p class="su-note">Restart ${esc(A.name)} to start using these settings.${saved.can_restart ? "" : " (Close it and start it again.)"}</p>`;
     const aiText = { local: "this PC", network: "a computer on your network", ssh: `SSH to ${A.ssh_host}`, claude: "Claude (your subscription)" }[A.ai];
     return `<p class="su-lead">Ready to save:</p><ul class="su-sum">

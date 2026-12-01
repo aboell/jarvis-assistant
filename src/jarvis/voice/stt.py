@@ -10,13 +10,10 @@ import time
 import numpy as np
 import sounddevice as sd
 
-from ..config import PROJECT_ROOT
-
 log = logging.getLogger(__name__)
 
 SAMPLE_RATE = 16000
 BLOCK = 1280  # 80 ms; the frame size openWakeWord expects
-WHISPER_DIR = PROJECT_ROOT / "models" / "whisper"
 
 
 def find_device(name_part: str | None, kind: str) -> int | None:
@@ -185,10 +182,11 @@ class Transcriber:
         words = [str(w).strip() for w in (vocabulary or []) if str(w).strip()]
         self.hotwords = ", ".join(words) or None
         self.correct = make_corrector(corrections)
-        WHISPER_DIR.mkdir(parents=True, exist_ok=True)
+        from .models import whisper_model
+
+        path = whisper_model(model)         # downloaded into models/whisper the first time
         t = time.perf_counter()
-        self.model = WhisperModel(model, device=device, compute_type=compute_type,
-                                  cpu_threads=8, download_root=str(WHISPER_DIR))
+        self.model = WhisperModel(path, device=device, compute_type=compute_type, cpu_threads=8)
         log.info("Whisper %s loaded on %s in %.1fs", model, device, time.perf_counter() - t)
         # warm-up so the first real request isn't slow
         self.model.transcribe(np.zeros(16000, np.float32), language="en", beam_size=1)

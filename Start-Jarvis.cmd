@@ -1,9 +1,23 @@
 @echo off
-rem Launch Jarvis: voice + "Hey Jarvis" wake word + the web HUD (opens in your browser).
+rem Launch Jarvis: voice + "Hey Jarvis" wake word + the web HUD (opens in its own window).
 rem Other options:  Start-Jarvis.cmd --wake --overlay     (voice + floating orb, no web)
 rem                 Start-Jarvis.cmd --web --no-voice     (web HUD, typing only)
+rem The first run installs the Python packages (uv sync) and downloads the voice models.
 cd /d "%~dp0"
-set HF_HUB_OFFLINE=1
+if not exist ".venv\Scripts\jarvis.exe" (
+  where uv >nul 2>nul || (
+    echo Jarvis needs uv to install its Python packages: https://docs.astral.sh/uv/
+    echo Install it, open a new window and run Start-Jarvis.cmd again.
+    pause
+    exit /b 1
+  )
+  echo Installing Jarvis's Python packages ^(first run only^)...
+  uv sync || (
+    echo uv sync failed; see the messages above.
+    pause
+    exit /b 1
+  )
+)
 call :now START
 if "%~1"=="" (
   ".venv\Scripts\jarvis.exe" --web

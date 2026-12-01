@@ -46,9 +46,14 @@ def status() -> dict:
         phone_link = PhoneLink().available()
     except Exception:  # noqa: BLE001
         phone_link = False
-    servers = {}
-    for name, url in KNOWN_SERVERS.items():
-        servers[name] = bool(_models(url, timeout=1.5).get("models"))
+    from concurrent.futures import ThreadPoolExecutor
+
+    # 127.0.0.1, not localhost: Windows tries IPv6 first, which adds seconds when nothing listens there
+    def found(url: str) -> bool:
+        return bool(_models(url.replace("//localhost:", "//127.0.0.1:"), timeout=1.5).get("models"))
+
+    with ThreadPoolExecutor(len(KNOWN_SERVERS)) as pool:
+        servers = dict(zip(KNOWN_SERVERS, pool.map(found, KNOWN_SERVERS.values())))
     return {"configured": DEFAULT_CONFIG.exists(), "phone_link": phone_link,
             "claude_cli": shutil.which("claude") is not None, "servers": servers, **_audio_devices()}
 
