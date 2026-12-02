@@ -275,14 +275,27 @@ browser tab instead.
   the current folder instead (deep scan allows up to 5 minutes for whole
   drives). Deep link: `#fs=G:\Git|treemap`.
 
-### Remote access (Android Auto app over WireGuard)
+### Remote access (other devices: a phone or car app, another PC, scripts)
 
-`[remote]` starts a small separate API (not the HUD) on this PC's WireGuard
-address only (here 10.0.0.2:8765, your WireGuard interface). Requests must
-come from the `allow` subnets (100.99.98.0/24) **and** carry
-`Authorization: Bearer <key>` (the key in `config.toml`). A Windows Firewall rule
-"Jarvis remote API (WireGuard)" lets TCP 8765 in on that interface from that
-subnet only. If the tunnel is down at start, Jarvis retries every 30 s.
+`[remote]` lets other devices use this assistant: they send a question or command over your network and
+get the answer back (the text, and the spoken reply as audio on request). It's a small separate API, not
+the HUD, listening on one address of this PC only (`host`, `port`). Every request must come from a network
+in `allow` **and** carry `Authorization: Bearer <key>` (the 32+ character key in `config.toml`).
+
+- **At home:** `host` = this PC's address on your network (e.g. `192.168.1.20`), `allow` = your network
+  (e.g. `["192.168.1.0/24"]`).
+- **Away from home:** over a VPN such as WireGuard (never open it to the internet): `host` = this PC's VPN
+  address, `allow` = the VPN's network. If the tunnel is down at start, Jarvis retries every 30 s.
+- **Windows Firewall:** the first time, Windows asks whether Python may accept connections; allow it on
+  private networks (the network must be set to Private). A firewall rule for just that port and network is
+  tighter still.
+- **Testing from the other device:** `python scripts/remote_check.py --url http://<this PC>:8765 --key <key>`
+  checks the connection, the address and key, a real question (`--ask "..."`) and the spoken reply
+  (`--speak`), and says what to fix when a step fails. It needs only Python, no packages.
+
+`[remote.route]` (driving times, traffic, maps) and `[remote.places]` (saved places) sit under `[remote]`
+because their best parts use the phone's position. Configs from before keep working with `[route]` and
+`[places]`.
 
 Remote turns can do everything the desk can, since the phone app is used away from the car
 too: news, weather, calendar, notes, reminders, Wikipedia, file search and file details
@@ -323,8 +336,8 @@ body has `"format": "opus"`; WAV otherwise.
 (left out when there's no fix). The model is told where the user is and how fast
 they're driving, and `get_eta` ("how long until I'm home?") routes from there; a
 follow-up without a fix reuses the last one for 15 minutes. Routing uses TomTom with
-live traffic when `[route] tomtom_key` is set, otherwise OSRM/OpenStreetMap (no
-traffic). Saved places (`home`, `work`, ...) go in `[places]`. At the desk, trips
+live traffic when `[remote.route] tomtom_key` is set, otherwise OSRM/OpenStreetMap (no
+traffic). Saved places (`home`, `work`, ...) go in `[remote.places]`. At the desk, trips
 start from home.
 
 **Traffic on a trip** (needs the TomTom key). "I'm heading to the airport, let me
@@ -338,7 +351,7 @@ response's `alerts` (each with `text` and `sentences` for `/v1/speak`) are new
 since the last call. Without heartbeats, an alert is spoken at the start of the
 next answer. Alerts also show on the HUD. The trip ends on arrival, after 30
 minutes without a position, or on "stop watching traffic". `trip_status` answers
-"am I still on time?". Thresholds: `[route] alert_minutes`, `incident_minutes`,
+"am I still on time?". Thresholds: `[remote.route] alert_minutes`, `incident_minutes`,
 `check_seconds`.
 
 **Out and about** (needs the TomTom key; `tools/explore.py`):

@@ -86,7 +86,7 @@ def test_local_networks_skip_vpns_and_virtual_adapters(monkeypatch):
     A = lambda ip, mask: types.SimpleNamespace(family=socket.AF_INET, address=ip, netmask=mask)  # noqa: E731
     addrs = {"Ethernet": [A("192.168.1.107", "255.255.255.0")], "Wi-Fi": [A("10.1.4.20", "255.255.0.0")],
              "vEthernet (WSL)": [A("172.25.128.1", "255.255.240.0")], "NordLynx": [A("10.5.0.2", "255.255.0.0")],
-             "WireGuard Home": [A("100.99.98.2", "255.255.255.0")], "Down": [A("192.168.9.5", "255.255.255.0")]}
+             "WireGuard Home": [A("100.64.1.2", "255.255.255.0")], "Down": [A("192.168.9.5", "255.255.255.0")]}
     up = types.SimpleNamespace(isup=True)
     monkeypatch.setattr(psutil, "net_if_addrs", lambda: addrs)
     monkeypatch.setattr(psutil, "net_if_stats", lambda: {**{k: up for k in addrs}, "Down": types.SimpleNamespace(isup=False)})

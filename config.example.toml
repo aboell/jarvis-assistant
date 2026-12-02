@@ -328,29 +328,54 @@ enabled = true
 [news]
 enabled = true
 count = 5            # headlines read per request
-# Extra or replacement feed categories (RSS URLs). Built in: top, world, local
-# (set your own local feed), business, technology, science, health, politics, new york times.
+# News categories: "what's the sports news?", "any space news?". Built in (from NPR, the BBC and the New
+# York Times): top, world, business, technology, science, health, politics, new york times. The feeds
+# below add more; each is a list of RSS addresses, read in turn so one source doesn't fill every slot.
+# Change, remove or add your own (a feed with a built-in's name replaces it), e.g. your local TV
+# station's or newspaper's RSS feed as "local". Anything else asked for is looked up on Bing News.
 [news.feeds]
-# sports = ["https://www.espn.com/espn/rss/news"]
+sports = ["https://www.espn.com/espn/rss/news", "https://feeds.bbci.co.uk/sport/rss.xml"]
+entertainment = ["https://feeds.bbci.co.uk/news/entertainment_and_arts/rss.xml", "https://feeds.npr.org/1008/rss.xml"]
+music = ["https://feeds.npr.org/1039/rss.xml"]
+books = ["https://feeds.npr.org/1032/rss.xml"]
+space = ["https://www.nasa.gov/news-release/feed/", "https://www.space.com/feeds/all"]
+gadgets = ["https://www.theverge.com/rss/index.xml", "https://feeds.arstechnica.com/arstechnica/index"]
+markets = ["https://www.cnbc.com/id/100003114/device/rss/rss.html"]
+travel = ["https://rss.nytimes.com/services/xml/rss/nyt/Travel.xml"]
+# local = ["https://<your local station>/rss"]
 
 [filesystem.aliases]
 # Spoken names for folders in file search, e.g. "is there a show on my media drive"
 # media = 'M:\'
 
+# Lets other devices use this assistant: a phone or car app, another PC, or your own scripts send it
+# questions and commands over your network and get the answer back (text, and the spoken reply as audio).
+# They can use everything it can do here: home devices, calendar, email, files, music, and with
+# [remote.route] driving times, traffic alerts and maps from the phone's position. Requests get their own
+# conversation, shown in the HUD log.
+# Only devices inside `allow` that send the key get in. It listens on one address of this PC only:
+#   other devices at home: host = this PC's address on your network (e.g. "192.168.1.20"),
+#     allow = ["192.168.1.0/24"] (your network)
+#   away from home: over a VPN such as WireGuard, never straight from the internet:
+#     host = this PC's VPN address (e.g. "10.0.0.2"), allow = ["10.0.0.0/24"]
+# Windows asks once whether Python may accept connections: allow it on private networks (the network must
+# be set to Private, not Public). Test it from the other device: python scripts/remote_check.py --help
+# The requests it understands are listed at the top of src/jarvis/web/remote.py.
 [remote]
-# Remote API for a phone / Android Auto app over WireGuard. Off unless enabled.
 enabled = false
-host = "10.0.0.2"              # this PC's WireGuard address (listens there only)
+host = ""                      # this PC's address on the network the other devices use (it listens there only)
 port = 8765
-allow = ["10.0.0.0/24"]        # client subnets allowed (the WireGuard network)
-key = ""                       # 32+ random characters; the app sends "Authorization: Bearer <key>"
+allow = []                     # networks allowed to connect, e.g. ["192.168.1.0/24"]
+key = ""                       # 32+ random characters, a password the other devices send. Make one:
+                               #   python -c "import secrets; print(secrets.token_urlsafe(32))"
 # lead_in_ms = 600             # silence before each reply WAV so the phone/Bluetooth doesn't clip the first word
 #                              # (an app can also send "lead_in_ms" in the request body)
 
-[route]
-# Driving times / ETA (get_eta), from the phone's GPS position (car app) or from home (desk).
-# With a TomTom key: live traffic (free at developer.tomtom.com, 2,500 requests/day).
-# Without one: OSRM + OpenStreetMap (free, no key, no traffic).
+# Driving times / ETA (get_eta): from the phone's position when asked from the phone or car app, from home
+# when asked here. With a TomTom key: live traffic (free at developer.tomtom.com, 2,500 requests/day).
+# Without one: OSRM + OpenStreetMap (free, no key, no traffic). "Where am I?", "how long until I'm home?"
+# and watching a drive use the phone's position, so they need [remote] on.
+[remote.route]
 tomtom_key = ""
 
 # Watching a drive ("I'm heading to the airport, let me know about traffic"; needs the TomTom key):
@@ -358,31 +383,32 @@ alert_minutes = 5        # speak up when the arrival time moves this much
 incident_minutes = 3     # ...or a new slowdown ahead costs this much (closures always)
 check_seconds = 120      # how often to re-check (each check is one TomTom request)
 
-[places]
 # Saved places, e.g. "how long until I'm home?". "home" defaults to [assistant] home_location.
+[remote.places]
 # home = "123 Main St, Springfield, IL"
 # work = "1 Corporate Dr, Springfield, IL"
 
+# Optional media servers: off until you add their section in SETTINGS.
 # Movies and TV: Jarvis looks up titles, adds them and starts the download search right away (after
 # your spoken yes), and reports what's downloading. API key: Settings -> General -> Security.
-[radarr]
-url = ""            # e.g. "http://movies.example.lan"
-api_key = ""
+# [radarr]
+# url = ""            # e.g. "http://movies.example.lan"
+# api_key = ""
 # quality_profile = ""   # optional, by name; default = the one most of the library uses
 # root_folder = ""       # optional; default = the one most of the library uses
 
-[sonarr]
-url = ""            # e.g. "http://tv.example.lan"
-api_key = ""
+# [sonarr]
+# url = ""            # e.g. "http://tv.example.lan"
+# api_key = ""
 
 # qBittorrent (read-only status: "how are the torrents doing?")
-[qbittorrent]
-url = ""           # e.g. "http://torrent.example.lan"
-username = ""      # only if the Web UI asks this PC for a login
-password = ""
+# [qbittorrent]
+# url = ""           # e.g. "http://torrent.example.lan"
+# username = ""      # only if the Web UI asks this PC for a login
+# password = ""
 
 # Plex: "scan the Movies library". token = your X-Plex-Token (Plex Web: a title's ... > Get Info >
 # View XML; it's the token= at the end of that page's address).
-[plex]
-url = ""           # e.g. "http://192.168.1.20:32400"
-token = ""
+# [plex]
+# url = ""           # e.g. "http://192.168.1.20:32400"
+# token = ""

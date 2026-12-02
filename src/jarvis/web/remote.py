@@ -101,10 +101,11 @@ def _coord(v, limit: float) -> float | None:
         return None
     return f if f == f and -limit <= f <= limit else None
 
-# Added to every request from the phone app, so the model knows it may use every tool from there.
-REMOTE_NOTE = ("\n\n(Asked from the JarvisAuto phone app, in the car or anywhere away from the desk. Every "
-               "tool works here as it does at the desk: use them as you normally would, and never say something "
-               "can't be done from the phone or the car. Actions on the PC itself (opening apps, files or web pages, "
+# Added to every remote request (a phone or car app, another PC, a script), so the model knows it may use
+# every tool from there. Whether the user is driving comes separately (in_car -> DRIVING_NOTE).
+REMOTE_NOTE = ("\n\n(Asked through the remote API from another device, not at this PC: a phone or car app, another "
+               "computer, or a script. Every tool works here as it does at the desk: use them as you normally "
+               "would, and never say something can't be done remotely. Actions on the PC itself (opening apps, files or web pages, "
                "music, media keys, the clipboard) happen on the PC at home, where the user may not be; do them and "
                "say briefly that it's on the PC. An action that needs a yes first (sending email, calendar changes, "
                "forgetting a memory) gives you a read-back to say; the user's next reply confirms or cancels it. "
@@ -511,7 +512,7 @@ class RemoteServer:
             return web.json_response({"ok": False, "error": "No GPS position from the phone."}, status=400)
         router = trips.eta.router
         if router is None or not router.traffic:
-            return web.json_response({"ok": False, "error": "Directions need a TomTom key ([route] tomtom_key)."},
+            return web.json_response({"ok": False, "error": "Directions need a TomTom key ([remote.route] tomtom_key)."},
                                      status=501)
         trips.set_position(pos)
         if trips.trip is not t:              # that fix was at the destination: the trip is over

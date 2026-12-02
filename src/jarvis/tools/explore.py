@@ -1,7 +1,7 @@
 """Out and about (TomTom): places nearby, traffic reports, drive-time comparisons, maps, and
 handing a destination to the phone's navigation.
 
-Tools (registered only with a TomTom key, [route] tomtom_key):
+Tools (registered only with a TomTom key, [remote.route] tomtom_key):
   find_nearby           "nearest gas station", "coffee near the mall", "a charger on the way"
                         (TomTom Search / Search Along Route; ranked by live drive time with the Matrix
                         API; opening hours; free plugs at EV chargers from Charging Availability)

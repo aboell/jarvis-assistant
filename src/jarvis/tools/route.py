@@ -4,7 +4,7 @@ The phone app sends its GPS fix with each question (POST /v1/ask "location"); we
 stores it on the registry as `reg.position` for that turn. At the desk there is no fix, so the
 trip starts from the saved "home" place.
 
-Routing service (config [route]):
+Routing service (config [remote.route]; older configs: [route]):
 * TomTom (traffic-aware; free key, 2,500 requests a day) when `tomtom_key` is set
 * otherwise OSRM's public server + OpenStreetMap Nominatim: free, no key, but NO traffic
 
@@ -542,7 +542,7 @@ class TripMonitor:
         in the car app; with lat/lon it goes exactly there, no geocoding). Returns router.route(detail=True)
         plus name, arrive and big (the slowdowns worth mentioning). Raises TripError."""
         if not self.eta.router.traffic:
-            raise TripError("Directions need a TomTom key ([route] tomtom_key).", "no_tomtom")
+            raise TripError("Directions need a TomTom key ([remote.route] tomtom_key).", "no_tomtom")
         pos = self._pos()
         if pos is None:
             raise TripError("No GPS position from the phone.", "no_position")
@@ -578,7 +578,7 @@ class TripMonitor:
             r = self.start(destination)
         except TripError as e:
             if e.kind == "no_tomtom":
-                return ("NOT AVAILABLE: watching traffic needs a TomTom key ([route] tomtom_key in config.toml). "
+                return ("NOT AVAILABLE: watching traffic needs a TomTom key ([remote.route] tomtom_key in config.toml). "
                         "Give the ETA with get_eta instead.")
             if e.kind == "no_position":
                 return ("NO POSITION: there's no fresh GPS fix from the phone, so a trip can't be watched. Tell the "
@@ -699,11 +699,18 @@ class TripMonitor:
         self._thread.start()
 
 
+def route_settings(raw_cfg: dict) -> tuple[dict, dict]:
+    """([remote.route], [remote.places]); configs from before they moved under [remote] use [route] / [places]."""
+    remote = raw_cfg.get("remote") or {}
+    route = remote.get("route") if isinstance(remote.get("route"), dict) else raw_cfg.get("route", {})
+    places = remote.get("places") if isinstance(remote.get("places"), dict) else raw_cfg.get("places", {})
+    return dict(route or {}), dict(places or {})
+
+
 def register(reg: ToolRegistry, cfg) -> None:
-    raw = cfg.raw.get("route", {})
+    raw, places = route_settings(cfg.raw)
     if raw.get("enabled", True) is False:
         return
-    places = dict(cfg.raw.get("places", {}))
     if "home" not in {k.lower() for k in places} and cfg.assistant.home_location:
         places["home"] = cfg.assistant.home_location
     router = Router(str(raw.get("tomtom_key", "")))

@@ -115,7 +115,7 @@ def test_ask_with_gps_location():
 
 def test_remote_api_rejects_other_subnets():
     port = free_port()
-    start(["100.99.98.0/24"], port)
+    start(["10.9.8.0/24"], port)
     assert call(port, "/v1/ping")[0] == 403                            # 127.0.0.1 isn't in the WireGuard subnet
 
 
