@@ -391,10 +391,22 @@ def account_list() -> list[tuple]:
 
 
 def accounts(home_cfg: dict) -> list[dict]:
+    from .tools import home_brands
+
     out = []
+    others = {k for k, *_ in OTHER_ACCOUNTS}
     for key, title, what, how, needs in account_list():
         conf = home_cfg.get(key)
         on = isinstance(conf, dict) and conf.get("enabled", True) is not False and (not needs or bool(conf.get(needs)))
-        out.append({"key": key, "title": title, "what": what, "how": how, "configured": bool(on),
-                    "section": f"home.{key}"})
+        if key in others:
+            state, problem = ("ok" if on else "missing"), ""
+        else:                                            # set up, signed in, and not in an outage?
+            state, problem = home_brands.account_state(key, home_cfg)
+        m = re.search(r"python -m jarvis\.tools\.\w+(?: auth)?", how)
+        out.append({"key": key, "title": title, "what": what, "how": how, "configured": state == "ok",
+                    "state": state, "problem": problem,
+                    "section": f"home.{key}",            # where SETTINGS opens for it (HOME > + ADD DEVICES links)
+                    "field": needs or "",                # the setting to fill in there
+                    "command": m.group(0) if m else "",  # a sign-in to run in a terminal after saving
+                    "checkable": key not in {k for k, *_ in OTHER_ACCOUNTS}})
     return out

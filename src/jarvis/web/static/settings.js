@@ -10,7 +10,9 @@
   const saveBtn = $("cfg-save"), discardBtn = $("cfg-discard"), rawBtn = $("cfg-raw-btn"), restartBtn = $("cfg-restart");
 
   let snap = null, work = null, orig = "", schema = new Map(), current = null, rawMode = false, rawText = "";
-  let loaded = false, modelsData = null;
+  let loaded = false, modelsData = null, loading = null;
+  // guided set-up from HOME > + ADD DEVICES: {key, section, field, title, how, command, result, focus}
+  let guide = null;
 
   const clone = (x) => JSON.parse(JSON.stringify(x));
   const isObj = (v) => v && typeof v === "object" && !Array.isArray(v);
@@ -141,6 +143,14 @@
   }
 
   function renderBody() {
+    renderForm();
+    if (guide && !rawMode) {
+      body.insertAdjacentHTML("afterbegin", guideHtml());
+      wireGuide();
+    }
+  }
+
+  function renderForm() {
     slots = [];
     if (rawMode) {
       body.innerHTML = `<div class="cfg-head"><h3>CONFIG.TOML</h3>
@@ -314,6 +324,8 @@
   function isDirty() { return rawMode ? rawText !== snap.raw : JSON.stringify(work) !== orig; }
   function dirty() {
     const d = isDirty();
+    const gc = body.querySelector("[data-guide-check]");
+    if (gc && !gc.disabled) gc.textContent = d ? "SAVE & CHECK" : "CHECK";
     saveBtn.disabled = discardBtn.disabled = !d;
     status.textContent = d ? "UNSAVED CHANGES" : snap.exists ? "" : "No config.toml yet: showing the example. Saving creates it.";
     status.className = "cfg-status" + (d ? " warn" : "");
@@ -405,5 +417,102 @@
     setTimeout(() => window.close(), 1500);          // works for the app window Jarvis opened; harmless otherwise
   };
   window.addEventListener("beforeunload", (e) => { if (loaded && isDirty()) { e.preventDefault(); e.returnValue = ""; } });
-  window.addEventListener("jarvis:view", (e) => { if (e.detail === "settings" && !loaded) load(); });
+  function ensureLoaded() {
+    if (loaded) return Promise.resolve();
+    if (!loading) loading = load().finally(() => { loading = null; });
+    return loading;
+  }
+  window.addEventListener("jarvis:view", (e) => { if (e.detail === "settings") ensureLoaded(); });
+
+  // ---------------------------------------------------------------- guided set-up (HOME > + ADD DEVICES links here)
+  function guideHtml() {
+    const g = guide, r = g.result;
+    const here = current === g.section;
+    const steps = [
+      here ? (g.field ? `Fill in <b>${esc(g.field)}</b> (highlighted below)${g.how && g.how !== g.command ? `: ${esc(g.how)}` : ""}.`
+                      : `Its section, <b>${esc(g.section)}</b>, is below: nothing has to be filled in there.`)
+           : `Go back to <button class="cfg-link" data-guide-go>${esc(g.section)}</button>.`,
+      "SAVE (the button below does it for you).",
+      ...(g.command ? [`Sign in: in a terminal in the Jarvis folder, run <code>${esc(g.command)}</code>
+        (<button class="cfg-link" data-guide-copy>copy</button>) and follow its questions.`] : []),
+      `CHECK that it works, then go back to your devices.`,
+    ];
+    return `<div class="cfg-guide" role="region" aria-label="Setting up ${esc(g.title)}">
+      <div class="cfg-guide-head"><b>SETTING UP ${esc(g.title.toUpperCase())}</b>
+        <button class="cfg-x" data-guide-x title="Close this guide">×</button></div>
+      <ol class="cfg-guide-steps">${steps.map((s) => `<li>${s}</li>`).join("")}</ol>
+      <div class="cfg-guide-foot">
+        <button class="btn primary" data-guide-check ${r && r.busy ? "disabled" : ""}>${r && r.busy ? "CHECKING…" : isDirty() ? "SAVE & CHECK" : "CHECK"}</button>
+        <button class="btn" data-guide-back>← BACK TO DEVICES</button>
+        ${r && !r.busy ? `<span class="cfg-guide-res ${r.ok ? "good" : "bad"}">${r.ok ? "✓ " : "✗ "}${esc(r.message)}</span>` : ""}</div></div>`;
+  }
+
+  function wireGuide() {
+    const q = (sel) => body.querySelector(sel);
+    q("[data-guide-x]").onclick = () => { guide = null; renderBody(); };
+    q("[data-guide-check]").onclick = guideCheck;
+    q("[data-guide-back]").onclick = guideBack;
+    const go = q("[data-guide-go]");
+    if (go) go.onclick = () => { current = guide.section; renderNav(); renderBody(); };
+    const copy = q("[data-guide-copy]");
+    if (copy) copy.onclick = async () => {
+      try { await navigator.clipboard.writeText(guide.command); copy.textContent = "copied"; } catch { copy.textContent = "select and copy it"; }
+    };
+    if (guide.focus && current === guide.section) {        // bring the setting to fill in into view, once
+      guide.focus = false;
+      const s = guide.field ? slots.findIndex((x) => x.key === guide.field && x.parts.join(".") === guide.section) : -1;
+      const el = s >= 0 && (body.querySelector(`[data-f="${s}"]`) || body.querySelector(`[data-set="${s}"]`));
+      const row = el && el.closest(".cfg-field");
+      if (row) {
+        row.classList.add("cfg-hl");
+        row.scrollIntoView({ block: "center" });
+        if (el.matches("input, textarea")) el.focus();
+      } else body.scrollTop = 0;
+    }
+  }
+
+  async function guideCheck() {
+    if (isDirty()) {
+      await save();
+      if (isDirty()) return;                            // the save failed: its message is in the bar
+    }
+    guide.result = { busy: true };
+    renderBody();
+    let r;
+    try { r = await J.api("/api/home/check", { key: guide.key }); } catch (e) { r = { ok: false, message: e.message }; }
+    if (!guide) return;
+    guide.result = r;
+    renderBody();
+  }
+
+  function guideBack() {
+    if (isDirty() && !confirm("You have unsaved changes here. Go back without saving them?")) return;
+    const r = guide.result, title = guide.title;
+    guide = null;
+    renderBody();
+    document.querySelector('.tab[data-view="home"]')?.click();
+    if (J.openHomeAdd) J.openHomeAdd({ refresh: true, note: r && !r.busy ? { text: `${title}: ${r.message}`, bad: !r.ok } : null });
+  }
+
+  // HOME > + ADD DEVICES: open SETTINGS at an account's section, with the setting to fill in ready
+  J.openSettings = async (o) => {
+    document.querySelector('.tab[data-view="settings"]')?.click();
+    await ensureLoaded();
+    if (!loaded) return;
+    if (rawMode) toggleRaw();
+    guide = { ...o, result: null, focus: true };
+    current = o.section;
+    const sec = sections().find((s) => s.key === o.section);
+    if (sec && getAt(sec.parts) === undefined) {            // not in config.toml yet: add it (saved with SAVE)
+      const t = ensureAt(sec.parts);
+      Object.assign(t, blank(sec));
+    }
+    const t = sec && getAt(sec.parts);
+    if (t && o.field && !(o.field in t)) {
+      const f = sec.fields.find((x) => x.key === o.field);
+      t[o.field] = keyIsSecret(sec.parts, o.field) ? { $secret: true, set: false, $new: "" } : clone(f ? f.default : "");
+    }
+    changed();
+    nav.querySelector(".cfg-nav-item.active")?.scrollIntoView({ block: "nearest" });   // the section in the list too
+  };
 })();

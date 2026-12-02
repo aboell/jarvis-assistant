@@ -314,3 +314,53 @@ def test_a_service_that_never_worked_shows_a_tile_but_is_not_announced(monkeypat
     assert said == []
     tiles = home_view.unavailable_tiles(h, [])
     assert [(d.name, i["state"]) for d, i in tiles] == [("GlowCo porch lights", "noaccess")]
+
+
+# ---------------------------------------------------------------- CHECK (SETTINGS' guided set-up)
+def test_check_walks_through_each_step(monkeypatch):
+    monkeypatch.setattr(home_brands, "_brands", [FLAKY])
+    Flaky.fail = None
+    check = home_brands.check
+    r = check("glowco", {})
+    assert not r["ok"] and r["step"] == "settings" and "add the section" in r["message"]
+    r = check("glowco", {"glowco": {}})
+    assert r["step"] == "settings" and "Fill in api_key" in r["message"]
+    r = check("glowco", {"glowco": {"api_key": "k", "enabled": False}})
+    assert "turned off" in r["message"]
+    monkeypatch.setattr(Flaky, "signed_in", lambda self: False)
+    r = check("glowco", {"glowco": {"api_key": "k"}})
+    assert r["step"] == "signin" and r["command"] == "python -m jarvis.tools.glowco auth"
+    monkeypatch.setattr(Flaky, "signed_in", lambda self: True)
+    Flaky.fail = RuntimeError("FORBIDDEN")
+    r = check("glowco", {"glowco": {"api_key": "k"}})
+    assert not r["ok"] and r["step"] == "connect" and "refused" in r["message"]
+    Flaky.fail = EXPIRED
+    assert check("glowco", {"glowco": {"api_key": "k"}})["step"] == "signin"
+    Flaky.fail = None
+    r = check("glowco", {"glowco": {"api_key": "k"}})
+    assert r["ok"] and r["devices"] == ["Porch light"] and r["message"] == "Connected: 1 device (Porch light)."
+    assert not check("nosuch", {})["ok"]
+
+
+def test_accounts_say_where_to_set_each_one_up(monkeypatch):
+    monkeypatch.setattr(home_brands, "_brands", [FLAKY])
+    acc = {a["key"]: a for a in home_scan.accounts({})}
+    g = acc["glowco"]
+    assert g["section"] == "home.glowco" and g["field"] == "api_key" and g["checkable"]
+    assert g["command"] == "python -m jarvis.tools.glowco auth"
+    assert acc["fortigate"]["field"] == "token" and not acc["fortigate"]["checkable"]
+
+
+def test_account_states_for_add_devices(monkeypatch):
+    monkeypatch.setattr(home_brands, "_brands", [FLAKY])
+    Flaky.fail = None
+    state = lambda cfg: home_scan.accounts(cfg)[0]["state"]           # noqa: E731
+    assert state({}) == "missing"
+    monkeypatch.setattr(Flaky, "signed_in", lambda self: False)
+    assert state({"glowco": {"api_key": "k"}}) == "signin"
+    monkeypatch.setattr(Flaky, "signed_in", lambda self: True)
+    assert state({"glowco": {"api_key": "k"}}) == "ok"
+    h = home_brands.BrandHealth()
+    h.fail(FLAKY, "refused")
+    acc = home_scan.accounts({"glowco": {"api_key": "k"}})[0]
+    assert acc["state"] == "noaccess" and "refused" in acc["problem"] and not acc["configured"]

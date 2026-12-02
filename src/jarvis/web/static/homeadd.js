@@ -9,6 +9,7 @@
   const KIND = { roku: "ROKU", androidtv: "GOOGLE TV", cast: "SPEAKER", bose: "BOSE", printer: "PRINTER", lutron: "LUTRON" };
   let found = [], accounts = [], busy = false, added = false;
   let networks = [], hint = "", rangeVal = "", hostVal = "";     // this PC's network(s); why a scan heard nothing
+  let status = null;                      // {text, bad}: "Scanning…", then what that scan found (above the results)
   const pick = new Map();                 // index -> {on, name}
 
   async function post(path, data, seconds = 60) {
@@ -49,25 +50,47 @@
         <button class="btn" id="ha-host-go" ${busy ? "disabled" : ""}>CHECK</button></div>
       <p class="su-note">Devices on a separate network (an IoT network behind your router) don't show up in a
         network scan: scan their address range or check an address instead.</p>
-      ${busy ? `<div class="su-note">${esc(busy)}</div>` : ""}
+      ${status ? `<div class="ha-status${status.bad ? " bad" : ""}" role="status">${esc(status.text)}</div>` : ""}
       ${hint && !busy ? `<p class="su-note ha-hint">${esc(hint)}</p>` : ""}
       ${found.length ? `<div class="ha-list">${rows}</div>` : ""}
       ${found.length && !addable.length ? `<p class="su-note">Nothing new to add here.</p>` : ""}
       ${addable.some((f) => f.kind === "androidtv") ? `<p class="su-note">Google TVs need a one-time pairing after the restart: say "pair the &lt;name&gt;" and read out the code on the TV.</p>` : ""}
       ${addable.some((f) => f.kind === "lutron") ? `<p class="su-note">Lutron: after the restart say "pair the Lutron bridge", then press the button on the bridge; its lights, shades and fans appear by themselves.</p>` : ""}
       ${addable.some((f) => f.kind === "roku") ? `<p class="su-note">Rokus: on the TV set Settings &gt; System &gt; Advanced system settings &gt; Control by mobile apps &gt; Network access to Default, or ${esc(NAME)} can only read their status.</p>` : ""}
-      ${accounts.length ? `<h4 class="ha-h">ACCOUNTS (CLOUD)</h4><div class="ha-acc">${accounts.map((a) => `
+      ${accounts.length ? `<h4 class="ha-h">ACCOUNTS (CLOUD)</h4>
+        <p class="su-note">Click what an account needs to go straight to its place in SETTINGS; CHECK there, then come back here.</p>
+        <div class="ha-acc">${accounts.map((a, i) => `
         <div class="ha-acc-row"><div><b>${esc(a.title)}</b><small>${esc(a.what)}</small></div>
-          ${a.configured ? `<span class="ha-tag ok">SET UP</span>` : `<span class="ha-how">Needs ${esc(a.how)}</span>`}</div>`).join("")}</div>` : ""}`;
+          ${a.configured
+            ? `<span class="ha-acc-end">${a.checkable ? `<button class="cfg-link" data-check="${i}" title="Try it now with the saved settings">check</button>` : ""}
+                 <button class="cfg-link" data-go="${i}" title="Open its settings">settings</button>
+                 <span class="ha-tag ok">SUCCESSFULLY SET UP</span></span>`
+            : `<button class="ha-go${a.state === "missing" ? "" : " warn"}" data-go="${i}" title="Open SETTINGS at [${esc(a.section)}]">${
+                a.state === "signin" ? `Set up, but not signed in yet${a.command ? `: run ${esc(a.command)}` : ""} <b>→ SIGN IN</b>`
+                : a.state === "noaccess" ? `Can't reach it: ${esc(a.problem)} <b>→ FIX</b>`
+                : `Needs ${esc(a.how)} <b>→ SET UP</b>`}</button>`}</div>`).join("")}</div>` : ""}`;
     body.querySelectorAll("[data-on]").forEach((c) => c.onchange = () => { pick.get(+c.dataset.on).on = c.checked; count(); });
     body.querySelectorAll("[data-name]").forEach((n) => n.oninput = () => {
       const p = pick.get(+n.dataset.name); p.name = n.value; if (n.value.trim()) { p.on = true; const c = body.querySelector(`[data-on="${n.dataset.name}"]`); if (c) c.checked = true; } count();
     });
-    $("ha-scan").onclick = () => run({}, "Listening for devices…");
+    body.querySelectorAll("[data-go]").forEach((b) => b.onclick = () => {
+      const a = accounts[+b.dataset.go];
+      if (!J.openSettings) return;
+      veil.hidden = true;
+      J.openSettings({ key: a.key, section: a.section, field: a.field, title: a.title, how: a.how, command: a.command });
+    });
+    body.querySelectorAll("[data-check]").forEach((b) => b.onclick = async () => {
+      const a = accounts[+b.dataset.check];
+      status = { text: `Checking ${a.title}…` }; render();
+      const r = await post("/api/home/check", { key: a.key }, 70);
+      if (r.accounts) accounts = r.accounts;
+      status = { text: `${a.title}: ${r.message || r.error}`, bad: !r.ok }; render();
+    });
+    $("ha-scan").onclick = () => run({}, "Scanning this network: listening for devices…");
     $("ha-range").oninput = (e) => { rangeVal = e.target.value; };
     $("ha-host").oninput = (e) => { hostVal = e.target.value; };
-    $("ha-range-go").onclick = () => { const r = $("ha-range").value.trim(); if (r) run({ range: r }, `Checking ${r}… (up to a minute)`); };
-    $("ha-host-go").onclick = () => { const h = $("ha-host").value.trim(); if (h) run({ host: h }, `Checking ${h}…`); };
+    $("ha-range-go").onclick = () => { const r = $("ha-range").value.trim(); if (r) run({ range: r }, `Scanning ${r}… (up to a minute)`); };
+    $("ha-host-go").onclick = () => { const h = $("ha-host").value.trim(); if (h) run({ host: h }, `Scanning ${h}…`); };
     count();
   }
 
@@ -81,10 +104,11 @@
   }
 
   async function run(what, label) {
-    busy = label; hint = ""; msg.textContent = ""; render();
+    const where = what.range || what.host || "This network";
+    busy = label; hint = ""; msg.textContent = ""; status = { text: label }; render();
     const r = await post("/api/home/scan", what, what.range ? 120 : 45);
     busy = false;
-    if (r.error) { msg.textContent = r.error; msg.className = "cfg-status bad"; render(); return; }
+    if (r.error) { status = { text: `${where}: ${r.error}`, bad: true }; render(); return; }
     // keep earlier results (e.g. a network scan plus a range), newest first, one per address and kind
     const key = (f) => `${f.host}|${f.kind || f.label}`;
     const old = found.filter((f) => !r.found.some((n) => key(n) === key(f)));
@@ -95,8 +119,10 @@
     if (!rangeVal && networks.length) rangeVal = networks[0];      // ready to scan this PC's own network
     hint = r.hint || "";
     const fresh = r.found.filter((f) => f.supported && !f.configured).length;
-    msg.className = "cfg-status";
-    msg.textContent = r.found.length ? `${r.found.length} found, ${fresh} new ${fresh === 1 ? "device" : "devices"} to add.` : "Nothing found there.";
+    const n = r.found.length;
+    status = { text: !n ? `${where}: nothing found there.`
+      : fresh ? `${where}: ${fresh} new ${fresh === 1 ? "device" : "devices"} found${n > fresh ? ` (${n} in all)` : ""}.`
+      : `${where}: ${n} found, nothing new (already added or not supported).` };
     render();
   }
 
@@ -121,12 +147,20 @@
     try { await J.api("/api/restart", {}); msg.textContent = "RESTARTING… this page reloads when it's back."; } catch (e) { msg.textContent = `Couldn't restart (${e.message}).`; }
   };
 
-  function open() {
+  async function open(o = {}) {
     veil.hidden = false; msg.textContent = ""; restartBtn.hidden = !added;
-    if (!found.length && !busy) run({}, "Listening for devices…"); else render();
+    if (o.note) status = o.note;                    // back from SETTINGS: what its CHECK said
+    if (o.refresh && accounts.length) {             // and the accounts as saved now
+      render();
+      const r = await post("/api/home/accounts", {}, 20);
+      if (r.accounts) accounts = r.accounts;
+      render();
+      return;
+    }
+    if (!found.length && !busy) run({}, "Scanning this network: listening for devices…"); else render();
   }
   $("ha-close").onclick = () => { veil.hidden = true; };
   const btn = $("home-add");
-  if (btn) btn.onclick = open;
+  if (btn) btn.onclick = () => open();
   J.openHomeAdd = open;
 })();

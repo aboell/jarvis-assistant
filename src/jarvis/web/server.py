@@ -158,6 +158,8 @@ class WebServer:
             web.post("/api/quit", self.quit_post),
             web.post("/api/home/scan", self.home_scan_post),
             web.post("/api/home/add", self.home_add_post),
+            web.post("/api/home/check", self.home_check_post),
+            web.post("/api/home/accounts", self.home_accounts_post),
             web.static("/static", STATIC),
         ])
         self._runner = web.AppRunner(app, access_log=None)
@@ -418,6 +420,50 @@ class WebServer:
 
             out["hint"] = home_scan.empty_scan_hint(await asyncio.to_thread(home_scan.network_profiles), name())
         return web.json_response(out)
+
+    async def home_check_post(self, request):
+        """CHECK one home service with the saved settings ({"key": "lg"}): settings filled in, signed in, its
+        device list. Reads only. Also the accounts list again, so + ADD DEVICES shows the new state."""
+        from .. import home_scan
+        from ..tools import home_brands
+
+        if not self._origin_ok(request):
+            return web.json_response({"error": "forbidden"}, status=403)
+        body = await request.json() if request.can_read_body else {}
+        key = str(body.get("key") or "")
+        home = await asyncio.to_thread(self._home_saved)
+        if home_brands.get(key) is None:                  # e.g. the FortiGate: its settings are all it needs
+            acc = next((a for a in home_scan.accounts(home) if a["key"] == key), None)
+            res = {"ok": bool(acc and acc["configured"]), "step": "done" if acc and acc["configured"] else "settings",
+                   "message": "Its settings are filled in." if acc and acc["configured"] else
+                   f"Fill in {acc['field'] if acc else 'its settings'} in [home.{key}] and SAVE."}
+        else:
+            try:
+                res = await asyncio.wait_for(asyncio.to_thread(home_brands.check, key, home), 60)
+            except asyncio.TimeoutError:
+                res = {"ok": False, "step": "connect", "message": "No answer after a minute."}
+            except Exception as e:  # noqa: BLE001
+                log.exception("home check %s", key)
+                res = {"ok": False, "step": "connect", "message": f"The check failed ({type(e).__name__}: {e})."[:300]}
+        if res.get("ok"):
+            res["message"] += " Restart to start using it." if key not in self._home_running() else ""
+        res["accounts"] = home_scan.accounts(home)
+        return web.json_response(res)
+
+    async def home_accounts_post(self, request):
+        """The cloud accounts and whether each is set up, from the saved settings (+ ADD DEVICES)."""
+        from .. import home_scan
+
+        home = await asyncio.to_thread(self._home_saved)
+        return web.json_response({"accounts": home_scan.accounts(home)})
+
+    def _home_running(self) -> set:
+        """The home services this running copy has started (a service set up since needs a restart)."""
+        try:
+            home, _ = self._home()
+        except Exception:  # noqa: BLE001
+            home = None
+        return set(getattr(home, "drivers", {}) or {})
 
     async def home_add_post(self, request):
         """+ ADD DEVICES: write the chosen devices into [[home.devices]] (the page confirmed it)."""

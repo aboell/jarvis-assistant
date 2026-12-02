@@ -284,6 +284,77 @@ class BrandHealth:
         return [(n, k) for n, k in (self.state.get(key) or {}).get("devices") or []]
 
 
+def account_state(key: str, home_cfg: dict) -> tuple[str, str]:
+    """(state, problem) of one brand for + ADD DEVICES, without going online: missing (not set up), signin
+    (set up but not signed in yet), noaccess (it stopped working: the outage recorded in brand_health.json),
+    or ok."""
+    b = get(key)
+    if b is None or not b.enabled(home_cfg or {}):
+        return "missing", ""
+    try:
+        if not signed_in(make_driver(b, home_cfg, None)):     # constructors only read settings and files
+            return "signin", ""
+    except Exception as e:
+        return "noaccess", f"its settings don't work ({type(e).__name__}: {e})"[:200]
+    down = BrandHealth().down(key)
+    if down:
+        return "noaccess", problem_text(b, down)
+    return "ok", ""
+
+
+# ---------------------------------------------------------------- CHECK: does a brand work with the saved settings
+_check_loop = None
+
+
+def check(key: str, home_cfg: dict) -> dict:
+    """Try one brand with the settings as saved: settings filled in, signed in, the device list. Reads only;
+    nothing is switched. {"ok": bool, "step": settings|signin|connect|done, "message", "devices"?, "command"?}"""
+    global _check_loop
+    b = get(key)
+    if b is None:
+        return {"ok": False, "step": "settings", "message": f"{key} isn't a home brand."}
+    if not b.enabled(home_cfg):
+        if b.key not in (home_cfg or {}):
+            msg = f"[home.{b.key}] isn't in config.toml yet: add the section and SAVE."
+        elif (home_cfg.get(b.key) or {}).get("enabled", True) is False:
+            msg = f"[home.{b.key}] is turned off (enabled = false)."
+        else:
+            msg = f"Fill in {b.needs} in [home.{b.key}] and SAVE."
+        return {"ok": False, "step": "settings", "message": msg}
+    cmd = signin_command(b) if "python -m" in b.setup else ""
+    if _check_loop is None:
+        from .home import Loop
+
+        _check_loop = Loop()
+    try:
+        driver = make_driver(b, home_cfg, _check_loop)
+    except Exception as e:
+        return {"ok": False, "step": "settings", "message": f"The settings didn't work: {type(e).__name__}: {e}"[:300]}
+    if not signed_in(driver):
+        return {"ok": False, "step": "signin", "command": cmd,
+                "message": (f"Settings saved. Now sign in: run {cmd} in a terminal in the Jarvis folder, then CHECK "
+                            "again." if cmd else f"Not signed in yet: {b.setup}.")}
+    try:
+        if callable(getattr(driver, "load", None)):
+            driver.load()
+        names = [d.name for d in list(getattr(driver, "devices", None) or [])]
+    except Exception as e:
+        why = classify(e)
+        msg = {"signin": "The sign-in was refused or has expired" + (f": run {cmd} again." if cmd else
+                                                                      ": check the key or token you entered."),
+               "refused": "The service answered but refused the connection (blocked on its side).",
+               "no_answer": "The service didn't answer: check the address and that this PC can reach it.",
+               }.get(why, f"It didn't work: {type(e).__name__}: {e}")
+        return {"ok": False, "step": "signin" if why == "signin" else "connect", "command": cmd,
+                "message": msg[:300]}
+    if not names:
+        return {"ok": True, "step": "done", "devices": [],
+                "message": f"Connected to {b.title}, but no devices were found on this account."}
+    shown = ", ".join(names[:6]) + (f" and {len(names) - 6} more" if len(names) > 6 else "")
+    return {"ok": True, "step": "done", "devices": names,
+            "message": f"Connected: {len(names)} device{'s' if len(names) != 1 else ''} ({shown})."}
+
+
 # ---------------------------------------------------------------- python -m jarvis.tools.home_brands
 def _main(argv: list[str]) -> int:
     from ..config import load_config
