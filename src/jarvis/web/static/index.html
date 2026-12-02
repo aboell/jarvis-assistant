@@ -29,6 +29,7 @@
     <button class="focus-btn" id="focus-btn" title="Focus view: just the orb (F)">◉ FOCUS</button>
     <div class="wx" id="wx" title="Weather"></div>
     <span class="link-dot" title="Connection to __JARVIS_NAME__"><span class="dot" id="link-dot"></span><span id="link-text">LINKING</span></span>
+    <span class="linked-chip" id="linked-chip" hidden></span>
     <div class="clock" id="clock">--:--<small>--</small></div>
   </div>
 </header>
@@ -41,6 +42,7 @@
         <h2><button class="fold-btn" type="button" aria-expanded="true" title="Collapse / expand">▾</button>INTELLIGENCE<span class="tag">MODEL ROUTING</span></h2>
         <div class="mini" id="intel-mini"></div>
         <div class="full">
+        <button class="link-btn" id="link-btn" type="button" hidden></button>
         <div class="seg" id="mode-seg">
           <button data-mode="auto" title="Use the AI server, fall back to this PC when it's busy or slow">AUTO</button>
           <button data-mode="server" title="Always use the AI server">SERVER</button>
@@ -206,6 +208,7 @@
       <div class="cfg-bar">
         <span class="cfg-status" id="cfg-status"></span>
         <button class="btn" id="cfg-setup" title="The first-run questions again">SETUP</button>
+        <button class="btn" id="cfg-linked" hidden></button>
         <button class="btn" id="cfg-raw-btn" title="Edit config.toml as text">EDIT FILE</button>
         <button class="btn" id="cfg-discard" disabled>DISCARD</button>
         <button class="btn primary" id="cfg-save" disabled>SAVE</button>
@@ -223,6 +226,8 @@
         <h2><button class="fold-btn" type="button" aria-expanded="true" title="Collapse / expand">▾</button>VOLUMES<span class="tag">READ-ONLY</span></h2>
         <div class="mini vol-mini" id="roots-mini"></div>
         <div class="full">
+        <div class="seg fs-source" id="fs-source" hidden title="Whose files to show">
+          <button data-src="local">THIS PC</button><button data-src="link">LINKED</button></div>
         <div class="roots" id="roots"></div>
         <form class="pathbox" id="pathbox">
           <input id="path-input" placeholder="G:\Git" aria-label="Folder path">

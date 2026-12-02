@@ -43,6 +43,7 @@ class WebServer:
         self.ready = threading.Event()
         self.extra_status = {}  # filled by the session (e.g. calendar/weather helpers)
         self.status_wired = False   # set once the session has filled extra_status
+        self.link = None            # LINK TO ... (link.py): the linked views' calls go to that Jarvis
         fs.set_allowed(cfg.filesystem_allowed)
         # instant maps from the file index (summed in the background)
         self.fsmap = FsMap(str(cfg.db_path.parent / "file_index.db"), fs._allowed)
@@ -114,7 +115,7 @@ class WebServer:
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
         self.hub.loop = loop
-        app = web.Application(middlewares=[self._auth])
+        app = web.Application(middlewares=[self._auth, self._link_proxy])
         app.add_routes([
             web.get("/", self.index),
             web.get("/ws", self.ws),
@@ -157,6 +158,10 @@ class WebServer:
             web.post("/api/llm/grow", self.llm_grow),
             web.post("/api/quit", self.quit_post),
             web.post("/api/open_url", self.open_url_post),
+            web.get("/api/fs/file", self.fs_file),
+            web.get("/api/link/views", self.link_views),
+            web.post("/api/link/open", self.link_open),
+            web.get("/link/static/{file}", self.link_static),
             web.post("/api/home/scan", self.home_scan_post),
             web.post("/api/home/add", self.home_add_post),
             web.post("/api/home/check", self.home_check_post),
@@ -182,7 +187,7 @@ class WebServer:
         p = request.path
         if p == "/alive":
             return await handler(request)
-        if p == "/" or p.startswith("/static/"):
+        if p == "/" or p.startswith("/static/") or p.startswith("/link/static/"):
             resp = await handler(request)
             if p.startswith("/static/"):
                 # always revalidate, so an update to the HUD's scripts/styles shows on the next reload
@@ -192,6 +197,115 @@ class WebServer:
         if not tok or not secrets.compare_digest(tok, self.token):
             return web.json_response({"error": "forbidden"}, status=403)
         return await handler(request)
+
+    # ------------------------------------------------------------ LINK TO ...: the linked Jarvis's views
+    LINKED = re.compile(r"/api/(agenda|weather|vips|focus|fm(/[\w-]+)?|home(/control|/camera|/history)?)")
+
+    def _linked_call(self, request) -> bool:
+        lk = self.link
+        if lk is None or not lk.active:
+            return False
+        p = request.path
+        return (bool(self.LINKED.fullmatch(p)) or (p.startswith("/api/fs/") and lk.fs_source == "link")
+                or (p == "/api/config" and request.method == "GET" and request.query.get("linked") == "1"))
+
+    @web.middleware
+    async def _link_proxy(self, request: web.Request, handler):
+        if not self._linked_call(request):
+            return await handler(request)
+        return await self._forward(request, request.path[len("/api/"):])
+
+    async def _forward(self, request, tail: str):
+        """This HUD call, answered by the linked Jarvis (its /v1/link/api/...), streamed back as it comes."""
+        import aiohttp
+
+        lk = self.link
+        try:
+            url = await asyncio.to_thread(lk.api_url, tail)
+        except Exception as e:  # noqa: BLE001
+            return web.json_response({"error": f"{lk.name} can't be reached: {e}"[:300]}, status=502)
+        query = [(k, v) for k, v in request.query.items() if k not in ("token", "linked")]
+        body = await request.read() if request.can_read_body else None
+        headers = dict(lk._headers())
+        if body and request.content_type:
+            headers["Content-Type"] = request.content_type
+        session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=None, sock_connect=8, sock_read=150))
+        try:
+            r = await session.request(request.method, url, params=query, data=body, headers=headers)
+        except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+            await session.close()
+            lk._refresh_soon()
+            return web.json_response({"error": f"{lk.name} can't be reached ({type(e).__name__})"}, status=502)
+        out = web.StreamResponse(status=r.status, headers={
+            k: v for k, v in r.headers.items()
+            if k.lower() in ("content-type", "cache-control", "content-disposition", "x-snapshot-note")})
+        out.headers["X-Jarvis-Linked"] = lk.name
+        try:
+            await out.prepare(request)
+            async for chunk in r.content.iter_chunked(64 * 1024):
+                await out.write(chunk)
+            await out.write_eof()
+        finally:
+            r.release()
+            await session.close()
+        return out
+
+    async def link_static(self, request):
+        """A script or style sheet of the linked Jarvis's HUD (its extra views)."""
+        lk = self.link
+        name = request.match_info["file"]
+        if lk is None or not lk.active or not re.fullmatch(r"[\w-]+\.(js|css)", name):
+            raise web.HTTPNotFound()
+        import httpx
+
+        try:
+            r = await asyncio.to_thread(lambda: httpx.get(f"{lk.base}/v1/link/static/{name}",
+                                                          headers=lk._headers(), timeout=15))
+        except Exception:  # noqa: BLE001
+            raise web.HTTPBadGateway() from None
+        if r.status_code != 200:
+            raise web.HTTPNotFound()
+        return web.Response(body=r.content, content_type="text/javascript" if name.endswith(".js") else "text/css",
+                            headers={"Cache-Control": "no-cache"})
+
+    async def link_views(self, request):
+        """The linked Jarvis's views this HUD doesn't have (FrameworkMapper...): their tab, markup, styles."""
+        lk = self.link
+        if lk is None or not lk.active:
+            return web.json_response({"views": []})
+        if not lk.info:
+            try:
+                await asyncio.to_thread(lk.hello)
+            except Exception as e:  # noqa: BLE001
+                return web.json_response({"views": [], "error": str(e)[:200]})
+        return web.json_response({"views": lk.info.get("extra_views", []), "name": lk.name})
+
+    async def link_open(self, request):
+        """OPEN HERE in FILESYSTEM (showing the linked PC): copy the file over and open it on this PC."""
+        if not self._origin_ok(request):
+            return web.json_response({"error": "forbidden"}, status=403)
+        lk = self.link
+        if lk is None or not lk.active:
+            return web.json_response({"ok": False, "message": "Not linked."})
+        data = await request.json()
+        msg = await asyncio.to_thread(lk.open_file, str(data.get("path", "")))
+        return web.json_response({"ok": not msg.startswith("NOT DONE"), "message": msg})
+
+    async def fs_file(self, request):
+        """One file as it is (a linked device copies it over to open it there): allowed folders only, 200 MB."""
+        import os
+
+        try:
+            p = await asyncio.to_thread(preview._check, request.query.get("path", ""))
+        except PermissionError as e:
+            raise web.HTTPForbidden(text=str(e))
+        except FileNotFoundError as e:
+            raise web.HTTPNotFound(text=str(e))
+        if os.path.getsize(p) > 200 * 1024 * 1024:
+            raise web.HTTPRequestEntityTooLarge(max_size=200 * 1024 * 1024, actual_size=os.path.getsize(p))
+        name = os.path.basename(p).replace('"', "")
+        return web.FileResponse(p, headers={"Content-Disposition": f'attachment; filename="{name}"',
+                                            "Cache-Control": "no-store"})
 
     def _origin_ok(self, request: web.Request) -> bool:
         origin = request.headers.get("Origin")

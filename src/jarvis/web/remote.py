@@ -90,6 +90,7 @@ import numpy as np
 from aiohttp import web
 
 from . import speechprep
+from .link_gateway import DEVICE
 
 log = logging.getLogger(__name__)
 
@@ -127,6 +128,16 @@ class RemoteServer:
         self.port = int(settings.get("port", 8765))
         self.networks = [ipaddress.ip_network(n, strict=False) for n in settings.get("allow", [])]
         self.key = str(settings.get("key", ""))
+        # one key per device ([[remote.devices]] name, key): revoke one without changing the others; the
+        # device's name shows on the HUD when it's linked
+        self.device_keys = {str(d.get("key", "")): str(d.get("name") or "device")[:40]
+                            for d in settings.get("devices", []) or [] if len(str(d.get("key", ""))) >= 32}
+        self.web = None                       # the HUD server (set by the session): linked devices use its API
+        self.link = None
+        if settings.get("link"):              # devices may LINK to this Jarvis (web/link_gateway.py)
+            from .link_gateway import LinkGateway
+
+            self.link = LinkGateway(self, settings)
         # Silence before/after each WAV: a phone (and Bluetooth / Android Auto) takes a few hundred ms to
         # open its audio path, and swallows the start of a clip that begins with speech immediately.
         self.lead_ms = int(settings.get("lead_in_ms", 600))
@@ -184,6 +195,7 @@ class RemoteServer:
             *[web.post(f"/api/mobile/{p}", self.ask) for p in ("ask", "chat", "message", "command", "query")],
             *[web.post(f"/api/mobile/{p}", self.speak) for p in ("tts", "speak")],
             web.post("/api/mobile/reset", self.reset),
+            *(self.link.routes() if self.link else []),
         ])
         runner = web.AppRunner(app, access_log=None)
         loop.run_until_complete(runner.setup())
@@ -219,9 +231,12 @@ class RemoteServer:
             return web.json_response({"error": "forbidden"}, status=403)
         auth = request.headers.get("Authorization", "")
         tok = auth[7:] if auth.startswith("Bearer ") else ""
-        if not tok or not secrets.compare_digest(tok.encode(), self.key.encode()):
+        device = next((n for k, n in self.device_keys.items() if tok and secrets.compare_digest(tok.encode(), k.encode())),
+                      None)
+        if device is None and (not tok or not secrets.compare_digest(tok.encode(), self.key.encode())):
             log.warning("remote API: bad key from %s", peer)
             return web.json_response({"error": "unauthorized"}, status=401)
+        request[DEVICE] = device
         try:
             resp = await handler(request)
         except web.HTTPException as e:
@@ -424,7 +439,7 @@ class RemoteServer:
     # ------------------------------------------------------------ endpoints
     async def ping(self, request):
         return web.json_response({"ok": True, "status": "online", "online": True,
-                                  "name": self.cfg.assistant.name, "version": "1"})
+                                  "name": self.cfg.assistant.name, "version": "1", "link": self.link is not None})
 
     @staticmethod
     def _text_of(data: dict) -> str:

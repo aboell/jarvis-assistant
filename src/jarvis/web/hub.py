@@ -88,6 +88,8 @@ class Controller:
         self.agent = None                            # set by the session
         self.on_stop = None                          # set by the voice session: interrupt speech
         self._confirms: dict[str, dict] = {}
+        self.linked_devices: list[str] = []          # devices LINKED to this Jarvis now (shown on the HUD)
+        self.link = None                             # this device's link to another Jarvis ([link]; link.py)
         # is the HUD page the window in front? (reported by the page; the mini window shows when it isn't)
         self.hud_focused = False
         self.hud_seen = 0.0
@@ -129,6 +131,8 @@ class Controller:
         return answer
 
     def answer_confirm(self, cid: str, answer: bool) -> bool:
+        if cid.startswith("link:") and self.link is not None:      # the linked Jarvis is asking
+            return self.link.answer_confirm(cid[5:], answer)
         c = self._confirms.get(cid)
         if not c:
             return False
@@ -151,6 +155,8 @@ class Controller:
             "mic": self.mic_enabled.is_set(),
             "speak": self.speak_replies,
             "voice_available": self.voice_enabled,
+            "linked_devices": list(self.linked_devices),
+            "link": self.link.state() if self.link is not None else None,
         }
 
     def update(self, data: dict) -> dict:
@@ -170,13 +176,22 @@ class Controller:
         if self.agent is not None and self.agent.claude and ("claude_model" in data or "claude_fast" in data):
             self.agent.claude.set_options(model=data.get("claude_model"),
                                           fast=data["claude_fast"] if "claude_fast" in data else None)
+        if "linked" in data and self.link is not None:       # LINK TO ... on / off
+            self.link.set_active(bool(data["linked"]))
+        if data.get("fs_source") in ("local", "link") and self.link is not None:
+            self.link.set_fs(data["fs_source"])
         if "mic" in data and self.voice_enabled:
             (self.mic_enabled.set if data["mic"] else self.mic_enabled.clear)()
         if "speak" in data and self.voice_enabled:
             self.speak_replies = bool(data["speak"])
             try:
                 CONTROLS_PATH.parent.mkdir(parents=True, exist_ok=True)
-                CONTROLS_PATH.write_text(json.dumps({"speak": self.speak_replies}), encoding="utf-8")
+                try:                                          # keep the other saved switches (LINK)
+                    saved = json.loads(CONTROLS_PATH.read_text(encoding="utf-8"))
+                    saved = saved if isinstance(saved, dict) else {}
+                except (OSError, ValueError):
+                    saved = {}
+                CONTROLS_PATH.write_text(json.dumps({**saved, "speak": self.speak_replies}), encoding="utf-8")
             except OSError as e:
                 log.warning("couldn't save the Speak setting: %s", e)
         s = self.settings()

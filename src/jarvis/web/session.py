@@ -45,14 +45,25 @@ def _text_session(cfg, ctl: Controller, hub: Hub, server: WebServer, stop: threa
 
     agent.on_tool = on_tool
     _wire_status_helpers(server, agent)
+    if ctl.link is not None:
+        ctl.link.attach(agent)
     hub.publish({"type": "state", "status": "thinking", "detail": "Warming up…"})
     agent.warm_up()
-    watcher = ReminderWatcher(memory, lambda r: hub.publish({"type": "reminder", "text": r["text"]}))
+    def on_due(r):
+        hub.publish({"type": "reminder", "text": r["text"]})
+        hub.publish({"type": "announce", "kind": "reminder", "text": f"Reminder: {r['text']}"})   # linked devices
+
+    watcher = ReminderWatcher(memory, on_due)
     watcher.start()
     from ..productivity import start_background
 
     notice = lambda text: hub.publish({"type": "notice", "text": text})
-    start_background(agent.tools, notice, notice)        # no voice: announcements go to the HUD
+
+    def announce(text):                                  # no voice here: the HUD, and linked devices say it
+        notice(text)
+        hub.publish({"type": "announce", "kind": "notice", "text": text})
+
+    start_background(agent.tools, announce, notice)
     hub.publish({"type": "notice", "text": f"{cfg.assistant.name} online (text mode)."})
     hub.publish({"type": "state", "status": "idle", "detail": "Type a message"})
     while not stop.is_set():
@@ -119,12 +130,22 @@ def run_web(cfg, voice: bool = True, wake: bool = True, overlay: bool = False,
         threading.Thread(target=open_if_no_page, daemon=True, name="open-hud").start()
     stop = threading.Event()
 
+    try:                    # LINK TO ... ([link]): this Jarvis working as if at another one's PC
+        from ..link import make as make_link
+
+        ctl.link = server.link = make_link(cfg, hub.publish)
+        if ctl.link is not None:
+            ctl.link.on_change = lambda: hub.publish({"type": "settings", **ctl.settings()})
+    except Exception as e:  # noqa: BLE001
+        log.warning("link not set up: %s", e)
+
     remote = cfg.raw.get("remote", {})
     if remote.get("enabled"):
         from .remote import RemoteServer
 
         try:
             srv = RemoteServer(cfg, ctl, hub, remote)
+            srv.web = server                  # linked devices use the HUD's API through it
             srv.start()
             where = ", ".join(f"http://{h}:{srv.port}/v1/" for h in srv.hosts)
             console.print(f"[bold cyan]Remote API:[/] {where}  "
@@ -165,6 +186,8 @@ def run_web(cfg, voice: bool = True, wake: bool = True, overlay: bool = False,
             time.sleep(0.2)
         if ctl.agent is not None:
             _wire_status_helpers(server, ctl.agent)
+            if ctl.link is not None:
+                ctl.link.attach(ctl.agent)
 
     threading.Thread(target=wire_when_ready, daemon=True).start()
     try:

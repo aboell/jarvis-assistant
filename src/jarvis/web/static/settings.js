@@ -14,6 +14,26 @@
   let loaded = false, modelsData = null, loading = null;
   // guided set-up from HOME > + ADD DEVICES: {key, section, field, title, how, command, result, focus}
   let guide = null;
+  let readonly = false;               // showing the LINKED Jarvis's settings (read-only)
+  const linkedBtn = $("cfg-linked");
+  function showLinkedBtn(L) {
+    const ok = !!(L && L.linked && L.online && L.settings);
+    linkedBtn.hidden = !ok && !readonly;
+    const up = ((L && L.name) || "LINKED JARVIS").toUpperCase();
+    linkedBtn.textContent = readonly ? "← THIS PC'S SETTINGS" : `READ-ONLY ${up} SETTINGS`;
+    linkedBtn.title = readonly ? "Back to this PC's own settings" : `See ${(L && L.name) || "the linked Jarvis"}'s settings (read-only)`;
+  }
+  window.addEventListener("jarvis:link", (e) => showLinkedBtn(e.detail));
+  linkedBtn.onclick = async () => {
+    if (!readonly && isDirty() && !confirm("You have unsaved changes here. Leave them unsaved and look at the linked settings?")) return;
+    readonly = !readonly;
+    guide = null;
+    if (rawMode) { rawMode = false; rawBtn.classList.remove("active"); rawBtn.textContent = "EDIT FILE"; }
+    $("view-settings").classList.toggle("readonly", readonly);
+    current = null;
+    showLinkedBtn(J.linkState);
+    await load();
+  };
 
   const clone = (x) => JSON.parse(JSON.stringify(x));
   const isObj = (v) => v && typeof v === "object" && !Array.isArray(v);
@@ -145,6 +165,15 @@
 
   function renderBody() {
     renderForm();
+    if (readonly) {                 // the linked Jarvis's settings: look, don't touch
+      const who = (J.linkState && J.linkState.name) || "the linked Jarvis";
+      body.insertAdjacentHTML("afterbegin", `<div class="cfg-ro"><b>READ-ONLY: ${esc(who.toUpperCase())}'S SETTINGS</b>
+        <span>What ${esc(who)} uses now. Change them on that PC; secrets show only whether they're set.</span></div>`);
+      body.querySelectorAll("input, textarea, select, button").forEach((el) => { el.disabled = true; });
+      body.querySelectorAll("[data-set], [data-rm], [data-clear], [data-rmsec], [data-rmitem], .cfg-add, [data-models]")
+        .forEach((el) => { el.hidden = true; });
+      return;
+    }
     if (guide && !rawMode) {
       body.insertAdjacentHTML("afterbegin", guideHtml());
       wireGuide();
@@ -328,7 +357,7 @@
     const gc = body.querySelector("[data-guide-check]");
     if (gc && !gc.disabled) gc.textContent = d ? "SAVE & CHECK" : "CHECK";
     saveBtn.disabled = discardBtn.disabled = !d;
-    status.textContent = d ? "UNSAVED CHANGES" : snap.exists ? "" : "No config.toml yet: showing the example. Saving creates it.";
+    status.textContent = readonly ? "" : d ? "UNSAVED CHANGES" : snap.exists ? "" : "No config.toml yet: showing the example. Saving creates it.";
     status.className = "cfg-status" + (d ? " warn" : "");
   }
   function changed() { renderNav(); renderBody(); dirty(); }
@@ -343,7 +372,7 @@
 
   async function load() {
     try {
-      snap = await J.api("/api/config");
+      snap = await J.api(readonly ? "/api/config?linked=1" : "/api/config");
     } catch (e) { body.innerHTML = `<div class="cfg-empty">Couldn't read the settings (${esc(e.message)}).</div>`; return; }
     schema = new Map(snap.schema.sections.map((s) => [s.path, s]));
     work = snap.data;
@@ -362,6 +391,7 @@
   }
 
   async function save() {
+    if (readonly) return;           // never: the linked Jarvis's settings are read-only here
     saveBtn.disabled = true;
     flash("SAVING…");
     try {

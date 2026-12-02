@@ -395,6 +395,16 @@ key = ""                       # 32+ random characters, a password the other dev
                                #   python -c "import secrets; print(secrets.token_urlsafe(32))"
 # lead_in_ms = 600             # silence before each reply WAV so the phone/Bluetooth doesn't clip the first word
 #                              # (an app can also send "lead_in_ms" in the request body)
+# link = false                 # let your other devices LINK to this one (LINK TO ... in their HUD, [link] there):
+#                              #   they show its calendar, home, files, focus and connected services, say its
+#                              #   announcements, answer its yes/no questions and use its tools, as if at this PC
+# link_settings = true         # linked devices may look at these settings (read-only, secrets only as set / not set)
+
+# Optional: a key per device, so one can be turned away without changing the others' (its name shows on the
+# HUD while it's linked). The main key above keeps working too.
+# [[remote.devices]]
+# name = "Laptop"
+# key = ""                     # 32+ random characters, like the main key
 
 # Driving times / ETA (get_eta): from the phone's position when asked from the phone or car app, from home
 # when asked here. With a TomTom key: live traffic (free at developer.tomtom.com, 2,500 requests/day).
@@ -412,6 +422,19 @@ check_seconds = 120      # how often to re-check (each check is one TomTom reque
 [remote.places]
 # home = "123 Main St, Springfield, IL"
 # work = "1 Corporate Dr, Springfield, IL"
+
+# LINK this device to another Jarvis on your network (say, a laptop to the one on your desktop), to use it as if
+#   sitting at that PC: its calendars, home devices, files, focus and connected services show here, its
+#   announcements are spoken here and its yes/no questions asked here. AUTO lets it answer; LOCAL, SERVER,
+#   CLAUDE, CHATGPT or REMOTE JARVIS answer with their own AI, using its tools next to this device's own.
+#   The microphone, speaker and text messages stay this device's. Turn it on with LINK TO <name> in the HUD.
+#   On the other Jarvis: [remote] enabled with link = true and this device's network in its allow list.
+#   (Remote Jarvis, [llm.remote_jarvis], is different: it only borrows the other Jarvis's AI.)
+# [link]
+# name = "Home Jarvis"         # what you call it: the HUD's button and messages use this name
+# url = ["http://10.0.0.2:8765", "http://192.168.1.20:8765"]   # its [remote] address(es) and port, tried in order
+# key = ""                     # its [remote] key, or this device's key from its [[remote.devices]]
+# device = "Laptop"            # this device's name there (default: this PC's name)
 
 # Optional media servers: off until you add their section in SETTINGS.
 # Movies and TV: Jarvis looks up titles, adds them and starts the download search right away (after

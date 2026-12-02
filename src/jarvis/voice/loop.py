@@ -256,6 +256,7 @@ def _session(cfg, wake: bool, ui, stop: threading.Event, ctl=None, hub=None) -> 
     def on_due(r):
         console.print(f"\n[bold magenta]⏰ Reminder:[/] {r['text']}")
         publish({"type": "reminder", "text": r["text"]})
+        publish({"type": "announce", "kind": "reminder", "text": f"Reminder: {r['text']}"})   # linked devices
         alert_chime(660)
         speak(f"Reminder: {r['text']}")
 
@@ -268,6 +269,7 @@ def _session(cfg, wake: bool, ui, stop: threading.Event, ctl=None, hub=None) -> 
 
         text = sir(text)
         publish({"type": "notice", "text": text})
+        publish({"type": "announce", "kind": "notice", "text": text})       # linked devices say it too
         console.print(f"[bold cyan]{name}:[/] {text}")
         alert_chime(740)
         speak(text)
@@ -287,6 +289,7 @@ def _session(cfg, wake: bool, ui, stop: threading.Event, ctl=None, hub=None) -> 
 
         def on_mail(account, msgs):
             def say(text):
+                publish({"type": "announce", "kind": "mail", "text": text})   # linked devices say it too
                 alert_chime(880)
                 speak(text)
 

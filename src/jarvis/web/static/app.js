@@ -65,11 +65,22 @@
   const timeStr = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
   // ------------------------------------------------------------------ tabs
-  document.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => {
-    document.querySelectorAll(".tab").forEach((x) => x.classList.toggle("active", x === b));
-    document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${b.dataset.view}`));
-    window.dispatchEvent(new CustomEvent("jarvis:view", { detail: b.dataset.view }));
-  }));
+  function bindTab(b) {
+    b.addEventListener("click", () => {
+      document.querySelectorAll(".tab").forEach((x) => x.classList.toggle("active", x === b));
+      document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${b.dataset.view}`));
+      try { sessionStorage.setItem("jarvis-view", b.dataset.view); } catch (_) {}   // the same tab after a reload
+      window.dispatchEvent(new CustomEvent("jarvis:view", { detail: b.dataset.view }));
+    });
+  }
+  document.querySelectorAll(".tab").forEach(bindTab);
+  function restoreView() {
+    let v = null;
+    try { v = sessionStorage.getItem("jarvis-view"); } catch (_) {}
+    const b = v && document.querySelector(`.tab[data-view="${v}"]`);
+    if (b && !b.classList.contains("active")) b.click();
+  }
+  setTimeout(restoreView, 0);
   $("brand-name").textContent = (J.name || "JARVIS").toUpperCase();
   const NAME = J.name || "Jarvis";                // the assistant's name, for text shown here
 
@@ -381,6 +392,71 @@
     $("audio-mini").innerHTML = `<span title="Microphone ${micOn ? "on" : "off"}"><i class="dot ${micOn ? "ok" : "bad"}"></i>MICROPHONE</span>`
       + `<span title="Speakers (spoken replies) ${spkOn ? "on" : "off"}"><i class="dot ${spkOn ? "ok" : "bad"}"></i>SPEAKERS</span>`;
     renderIntelMini();
+    renderLink();
+  }
+
+  // ------------------------------------------------------------------ LINK TO ... ([link]; link.py)
+  let linkSeen = null, extraLoaded = false;
+  function renderLink() {
+    const L = settings.link, b = $("link-btn");
+    J.linkState = L || null;
+    const chip = $("linked-chip"), devs = settings.linked_devices || [];      // devices linked to this one
+    chip.hidden = !devs.length;
+    chip.textContent = devs.length ? `LINKED: ${devs.join(", ").toUpperCase()}` : "";
+    chip.title = devs.length ? `Linked to ${NAME} now: ${devs.join(", ")}. They see its views and hear its announcements.` : "";
+    window.dispatchEvent(new CustomEvent("jarvis:link", { detail: L }));
+    b.hidden = !(L && L.configured);
+    if (!L || !L.configured) return;
+    const name = L.name || "Jarvis", up = name.toUpperCase();
+    const state = L.online ? "online" : /^looking for/.test(L.detail || "") ? "checking" : "offline";
+    b.classList.toggle("on", !!L.linked);
+    b.classList.toggle("offline", state === "offline");
+    b.disabled = !L.linked && state === "offline";
+    b.textContent = L.linked ? (state === "offline" ? `${up} OFFLINE · USING THIS PC` : `LINKED TO ${up} ✓`)
+      : state === "offline" ? `${up} OFFLINE` : `LINK TO ${up}`;
+    b.title = `Link to ${name}. Its calendars, home devices, files, focus and connected services show here, its `
+      + `announcements and questions come to this device, and AUTO lets ${name} answer. Pick another option below `
+      + `to have this device's AI answer instead, still using ${name}'s things. The microphone, speaker and text `
+      + `messages stay on this device.` + (state === "offline" ? `\n\nRight now: ${L.detail}` : "")
+      + (L.linked ? `\n\nClick to unlink.` : "");
+    // LINK changed (here, by voice, or after a restart): reload so every view shows the right Jarvis
+    if (linkSeen !== null && linkSeen !== !!L.linked) setTimeout(() => location.reload(), 250);
+    linkSeen = !!L.linked;
+    const seg = $("fs-source");
+    seg.hidden = !L.linked;
+    seg.querySelector('[data-src="link"]').textContent = up;
+    seg.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x.dataset.src === (L.fs || "local")));
+    if (L.linked && state === "online" && !extraLoaded) loadExtraViews();
+  }
+  $("link-btn").addEventListener("click", async () => {
+    const L = settings.link;
+    if (!L) return;
+    try { await api("/api/settings", { linked: !L.linked }); } catch (e) { toast("LINK", "Couldn't change the link: " + e.message); }
+  });
+  $("fs-source").addEventListener("click", async (e) => {
+    const x = e.target.closest("[data-src]");
+    if (!x || x.classList.contains("on")) return;
+    try { await api("/api/settings", { fs_source: x.dataset.src }); location.reload(); }
+    catch (err) { toast("FILESYSTEM", "Couldn't switch: " + err.message); }
+  });
+  // the linked Jarvis's views this HUD doesn't have (FrameworkMapper...): its tab, markup, styles and script
+  async function loadExtraViews() {
+    extraLoaded = true;
+    let r;
+    try { r = await api("/api/link/views"); } catch (_) { extraLoaded = false; return; }
+    for (const v of r.views || []) {
+      if (document.getElementById(`view-${v.id}`)) continue;
+      if (v.css) { const st = document.createElement("style"); st.textContent = v.css; document.head.appendChild(st); }
+      document.querySelector("main").insertAdjacentHTML("beforeend", v.html);
+      const tab = document.createElement("button");
+      Object.assign(tab, { className: "tab linked-tab", textContent: v.title, title: `From ${r.name || "the linked Jarvis"}` });
+      tab.dataset.view = v.id;
+      tab.setAttribute("role", "tab");
+      document.querySelector('.tab[data-view="settings"]').before(tab);
+      bindTab(tab);
+      if (v.script) { const s = document.createElement("script"); s.src = `/link/static/${v.script}`; document.body.appendChild(s); }
+    }
+    restoreView();
   }
   // collapsed INTELLIGENCE: the routing mode and the model in use
   function renderIntelMini() {

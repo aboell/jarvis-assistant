@@ -175,6 +175,17 @@
     if (my !== pvReq) return;
     const when = new Date(info.mtime * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
     $("pv-meta").textContent = `${fmt(info.size)} · modified ${when}`;
+    const L = J.linkState;
+    if (L && L.linked && L.fs === "link" && info.kind !== "dir") {    // a linked PC's file: open it on this one
+      const b = document.createElement("button");
+      Object.assign(b, { className: "btn pv-open", textContent: "OPEN HERE", title: `Copy it from ${L.name} and open it on this PC` });
+      b.onclick = async () => {
+        b.disabled = true; b.textContent = "COPYING…";
+        try { const r = await J.api("/api/link/open", { path: x.path }); b.textContent = r.ok ? "OPENED HERE" : "COULDN'T"; b.title = r.message; }
+        catch (e) { b.textContent = "COULDN'T"; b.title = e.message; }
+      };
+      $("pv-meta").appendChild(b);
+    }
     const fail = (what) => { if (my === pvReq) body.innerHTML = `<div class="pv-wait">Couldn't load the ${what}.</div>`; };
     if (info.kind === "image") {
       const img = new Image();

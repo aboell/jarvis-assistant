@@ -833,6 +833,26 @@ select.cfg-in { width: auto; }
 .ha-go b { color: #ffd84a; letter-spacing: .1em; white-space: nowrap; }
 .ha-go.warn { color: var(--amber); }
 a.ext { color: var(--cyan); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+/* LINK TO ... (link.py) */
+.link-btn { display: block; width: 100%; margin-bottom: 8px; padding: 8px 10px; border: 1px solid var(--line-strong);
+  background: transparent; color: var(--text); font: inherit; font-size: 11px; letter-spacing: .2em; cursor: pointer; }
+.link-btn[hidden] { display: none; }
+.link-btn:hover:not(:disabled) { border-color: var(--cyan); box-shadow: var(--glow); }
+.link-btn.on { background: rgba(53, 227, 255, .16); color: var(--cyan-soft); border-color: var(--cyan); }
+.link-btn.on.offline, .link-btn.offline { border-color: var(--amber); color: var(--amber); background: transparent; }
+.link-btn:disabled { opacity: .5; cursor: default; }
+.linked-chip { font-size: 10px; letter-spacing: .16em; color: var(--cyan); border: 1px solid var(--line-strong);
+  padding: 2px 8px; white-space: nowrap; }
+.tab.linked-tab { color: #ffd84a; }
+.fs-source { margin-bottom: 8px; }
+.fs-source[hidden] { display: none; }
+.pv-open { margin-left: 10px; padding: 2px 8px; font-size: 10px; }
+#view-settings.readonly #cfg-save, #view-settings.readonly #cfg-discard, #view-settings.readonly #cfg-raw-btn,
+#view-settings.readonly #cfg-setup, #view-settings.readonly #cfg-restart, #view-settings.readonly #cfg-quit { display: none; }
+.cfg-ro { border: 1px solid var(--cyan); background: rgba(53, 227, 255, .06); padding: 10px 14px; margin-bottom: 14px;
+  display: grid; gap: 4px; font-size: 12px; }
+.cfg-ro b { color: var(--cyan); letter-spacing: .18em; }
+.cfg-ro span { color: var(--dim); }
 a.ext:hover { color: var(--cyan-soft); }
 .ha-go:hover, .ha-go:focus-visible { color: var(--text); }
 .ha-go:hover b { text-decoration: underline; }

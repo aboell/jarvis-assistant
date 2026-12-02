@@ -214,6 +214,7 @@ class Agent:
             self.chatgpt = CodexChatGPT(gc, tools, on_tool=lambda n, a, r: self.on_tool and self.on_tool(n, a, r))
         # Optional Remote Jarvis: another Jarvis's remote API answers ([llm.remote_jarvis]). Opt-in only.
         self.remote_jarvis = None
+        self.link = None               # LINK TO ... (link.py): AUTO lets the linked Jarvis answer
         rj = cfg.llm.remote_jarvis
         if rj.get("enabled"):
             from .remote_jarvis import RemoteJarvis
@@ -595,6 +596,10 @@ class Agent:
             out.append({"name": "remote_jarvis", "model": st["detail"], "label": "REMOTE JARVIS",
                         "status": st["status"], "detail": st["detail"],
                         "active": self.last_backend == "remote_jarvis"})
+        if self.link is not None and self.link.active:
+            st = self.link.status()
+            out.append({"name": "link", "model": st["detail"], "label": f"LINKED: {self.link.name.upper()}",
+                        "status": st["status"], "detail": st["detail"], "active": self.last_backend == "link"})
         return out
 
     def _primary_busy_elsewhere(self) -> str | None:
@@ -871,6 +876,11 @@ class Agent:
             return self._ask_chatgpt(on_text)
         if self.mode == "remote_jarvis" and self.remote_jarvis:
             return self._ask_remote_jarvis(on_text)
+        if self.mode == "auto" and self.link is not None and self.link.active:
+            try:                                   # linked: that Jarvis answers; this PC's AUTO order if it can't
+                return self._ask_link(on_text)
+            except Exception as e:  # noqa: BLE001
+                log.warning("linked Jarvis unavailable (%s); answering here", e)
         after: list[str] = []
         if self.mode == "auto":
             # AUTO: the tiers before "local" in [llm] order, then the local models, then the ones after
@@ -1046,6 +1056,20 @@ class Agent:
             except Exception as e:  # noqa: BLE001
                 log.warning("%s unavailable (%s); trying the next in the AUTO order", t, e)
         return None
+
+    def _ask_link(self, on_text) -> str:
+        """Answer the pending user turn with the linked Jarvis (LINK TO ... and AUTO). Raises if it can't."""
+        lk = self.link
+        self._emit({"type": "backend", "name": "link", "model": lk.name, "status": "active"})
+        try:
+            reply = lk.ask(self.tools.turn_text or self.history[-1]["content"], on_text)
+        except Exception as e:
+            self._emit({"type": "backend", "name": "link", "status": "offline", "detail": str(e)[:160]})
+            raise
+        self.last_backend = "link"
+        self.tools.declined = False
+        self.history.append({"role": "assistant", "content": reply})
+        return reply
 
     def _ask_remote_jarvis(self, on_text, raise_errors: bool = False) -> str:
         """Answer the pending user turn with another Jarvis (its remote API): what the user said goes as is."""

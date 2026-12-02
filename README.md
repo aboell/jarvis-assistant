@@ -288,6 +288,40 @@ browser tab instead.
   the current folder instead (deep scan allows up to 5 minutes for whole
   drives). Deep link: `#fs=G:\Git|treemap`.
 
+### Linking to another Jarvis (LINK TO ...)
+
+A Jarvis on another device, say a laptop, can **link** to the Jarvis on your main PC and work as if you were
+sitting there:
+
+- **Views:** its calendar, weather, HOME (status, controls, cameras, history), focus mode and VIPs show here.
+  So do views this HUD doesn't have, such as a FrameworkMapper screen, as extra tabs. FILESYSTEM switches
+  between **THIS PC** and the linked one, and **OPEN HERE** copies one of its files over and opens it on this PC.
+- **Announcements:** its announcements, reminders and new-mail notices are spoken here, and its yes/no
+  questions ("water the patio?") are asked here.
+- **Who answers:** in the INTELLIGENCE panel, **AUTO** lets the linked Jarvis answer, with its AI and
+  everything it has; if it can't be reached, this device's own AUTO order answers. **LOCAL**, **SERVER**,
+  **CLAUDE**, **CHATGPT** or **REMOTE JARVIS** answer with their own AI but use the linked Jarvis's tools
+  (calendar, email, home, to-do, memory, reminders) next to this device's own. Apps, files, clipboard and music
+  stay this device's; the linked PC's file search is offered as `linked_search_files`.
+- **SETTINGS:** **READ-ONLY <NAME> SETTINGS** shows the linked Jarvis's settings (secrets only as set / not
+  set); nothing can be changed there from here.
+- **What stays here:** the microphone, speaker, Phone Link texts and this device's own sensors.
+
+How to set it up:
+
+1. **On the main Jarvis:** `[remote]` enabled, with this device's network in `allow`, and `link = true`.
+   Optionally give the device its own key in `[[remote.devices]]` (`name`, `key`), so it can be turned away
+   without changing the others; its name shows on that HUD as **LINKED: <name>** while it's linked.
+2. **On this device:** `[link]` with a `name` you choose (e.g. "Home Jarvis"; the button and messages use
+   it), `url` (the main Jarvis's `[remote]` address and port; a list is tried in order, e.g. the VPN address
+   and the home address), and `key`.
+3. **Turn it on:** **LINK TO <NAME>** at the top of the INTELLIGENCE panel. It shows once `[link]` is set
+   and is remembered across restarts. It reads **<NAME> OFFLINE** while the main Jarvis can't be reached;
+   once linked, the link reconnects by itself.
+
+Remote Jarvis (`[llm.remote_jarvis]`) is a different thing: it only borrows another Jarvis's AI and keeps
+this device's own setup and views.
+
 ### Remote access (other devices: a phone or car app, another PC, scripts)
 
 `[remote]` lets other devices use this assistant: they send a question or command over your network and
