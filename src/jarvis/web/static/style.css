@@ -780,3 +780,32 @@ select.cfg-in { width: auto; }
 .seg button[hidden] { display: none; }
 .auto-order { margin-top: 8px; font-size: 10px; letter-spacing: .14em; color: var(--dim); }
 .auto-order:empty { display: none; }
+
+/* HOME > + ADD DEVICES (homeadd.js) */
+.ha-box { width: min(860px, calc(100vw - 32px)); }
+.ha-more { flex-wrap: wrap; }
+.ha-more .cfg-in { flex: 1 1 200px; min-width: 0; }
+.ha-list { display: grid; gap: 4px; margin: 6px 0; }   /* no own scroll box: the window scrolls (a nested one gets squeezed to 0) */
+.ha-row { display: grid; grid-template-columns: auto minmax(150px, 1fr) minmax(160px, 1.3fr) auto; gap: 10px; align-items: center;
+  border: 1px solid var(--line); padding: 6px 10px; font-size: 12px; }
+.ha-row.off { opacity: .55; }
+.ha-what { display: grid; min-width: 0; }
+.ha-what b { letter-spacing: .12em; font-weight: 500; color: var(--cyan-soft); font-size: 11px; }
+.ha-what small { color: var(--dim); overflow-wrap: anywhere; }
+.ha-name-ro { color: var(--text); overflow-wrap: anywhere; }
+.ha-tag { font-size: 10px; letter-spacing: .14em; color: var(--dim); border: 1px solid var(--line); padding: 2px 6px; white-space: nowrap; }
+.ha-tag.ok { color: var(--green); border-color: rgba(61,255,176,.35); }
+.ha-h { margin: 14px 0 6px; font-size: 11px; letter-spacing: .18em; color: var(--cyan); font-weight: 500; }
+.ha-acc { display: grid; gap: 4px; }
+.ha-acc-row { display: flex; justify-content: space-between; gap: 12px; align-items: center; border: 1px solid var(--line);
+  padding: 6px 10px; font-size: 12px; }
+.ha-acc-row div { display: grid; }
+.ha-acc-row small { color: var(--dim); }
+.ha-how { color: var(--dim); font-size: 11px; text-align: right; max-width: 55%; overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .ha-row { grid-template-columns: auto 1fr; }
+  .ha-row .ha-name, .ha-row .ha-name-ro, .ha-row .ha-tag { grid-column: 2; }
+  .ha-acc-row { flex-direction: column; align-items: flex-start; }
+  .ha-how { text-align: left; max-width: none; }
+}
+.ha-hint { color: var(--amber); line-height: 1.6; }

@@ -156,6 +156,8 @@ class WebServer:
             web.get("/api/llm/models", self.llm_models),
             web.post("/api/llm/grow", self.llm_grow),
             web.post("/api/quit", self.quit_post),
+            web.post("/api/home/scan", self.home_scan_post),
+            web.post("/api/home/add", self.home_add_post),
             web.static("/static", STATIC),
         ])
         self._runner = web.AppRunner(app, access_log=None)
@@ -366,6 +368,63 @@ class WebServer:
         except Exception as e:  # noqa: BLE001
             return web.json_response({"error": f"Couldn't make the copy: {e}"[:300]})
         return web.json_response({"model": new})
+
+    @staticmethod
+    def _home_saved() -> dict:
+        """[home] as saved in config.toml now (devices added since the start count too)."""
+        import tomllib
+
+        from .. import config_editor
+
+        text, _ = config_editor._current_text()
+        return (tomllib.loads(text) if text else {}).get("home") or {}
+
+    async def home_scan_post(self, request):
+        """+ ADD DEVICES: {} = listen for devices on this network; {"range": "192.168.3.0/24"} = check an
+        address range; {"host": "192.168.3.40"} = one address. Read-only; plus the cloud accounts' state."""
+        from .. import home_scan
+
+        body = await request.json() if request.can_read_body else {}
+        home = await asyncio.to_thread(self._home_saved)
+        configured = home.get("devices") or []
+
+        def run():
+            if body.get("host"):
+                return home_scan._merge(home_scan.probe(str(body["host"]).strip()), configured)
+            if body.get("range"):
+                return home_scan._merge(home_scan.scan_range(str(body["range"])), configured)
+            return home_scan.scan(configured)
+        try:
+            found = await asyncio.to_thread(run)
+        except ValueError as e:
+            return web.json_response({"error": str(e)})
+        except Exception as e:  # noqa: BLE001
+            log.exception("home scan failed")
+            return web.json_response({"error": f"The scan failed ({type(e).__name__}: {e})."[:300]})
+        log.warning("home scan %s: %d found, %d addable", body.get("range") or body.get("host") or "(network)",
+                    len(found), sum(1 for f in found if f["supported"] and not f.get("configured")))
+        out = {"found": found, "accounts": home_scan.accounts(home), "kinds": home_scan.SUPPORTED,
+               "networks": await asyncio.to_thread(home_scan.local_networks)}
+        if not body.get("range") and not body.get("host") and not found:     # a network scan heard nothing: why?
+            from ..persona import name
+
+            out["hint"] = home_scan.empty_scan_hint(await asyncio.to_thread(home_scan.network_profiles), name())
+        return web.json_response(out)
+
+    async def home_add_post(self, request):
+        """+ ADD DEVICES: write the chosen devices into [[home.devices]] (the page confirmed it)."""
+        from .. import home_scan, restart
+        from ..config import ConfigError
+
+        if not self._origin_ok(request):
+            return web.json_response({"error": "forbidden"}, status=403)
+        body = await request.json()
+        try:
+            res = await asyncio.to_thread(home_scan.add, list(body.get("devices") or []))
+        except (ValueError, ConfigError) as e:
+            return web.json_response({"ok": False, "error": str(e)}, status=400)
+        res["can_restart"] = restart.available()
+        return web.json_response(res)
 
     async def quit_post(self, request):
         """QUIT: stop Jarvis completely (the page confirmed it). Exit handlers run first, so an SSH

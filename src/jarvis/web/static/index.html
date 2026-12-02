@@ -187,6 +187,7 @@
       <div class="home-net" id="home-net"></div>
       <div class="home-top-right">
         <span class="home-stamp" id="home-stamp"></span>
+        <button class="btn" id="home-add" title="Find devices on your network and add them">+ ADD DEVICES</button>
         <button class="btn" id="home-refresh" title="Ask every device again">REFRESH</button>
       </div>
     </div>
@@ -331,6 +332,16 @@
       <button class="btn" id="setup-back">BACK</button><button class="btn primary" id="setup-next">NEXT</button></div>
   </div>
 </div>
+<div class="setup-veil" id="homeadd" hidden>
+  <div class="setup-box panel ha-box" role="dialog" aria-modal="true" aria-labelledby="ha-title">
+    <div class="setup-head"><span id="ha-title">ADD HOME DEVICES</span><button class="cfg-x" id="ha-close" title="Close">×</button></div>
+    <div class="setup-body" id="ha-body"></div>
+    <div class="setup-foot"><span class="cfg-status" id="ha-msg"></span>
+      <button class="btn" id="ha-restart" hidden>RESTART __JARVIS_NAME_UP__</button>
+      <button class="btn primary" id="ha-add" disabled>ADD SELECTED</button></div>
+  </div>
+</div>
+<script src="/static/homeadd.js"></script>
 <script src="/static/modelinfo.js"></script>
 <script src="/static/settings.js"></script>
 <script src="/static/setup.js"></script>

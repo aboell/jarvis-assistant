@@ -522,6 +522,18 @@ Cloud-connected appliances, configured in their own sections under `[home]`:
 
 Questions about the thermostat, the laundry, the internet or who's home read the device before the model answers.
 
+**Adding devices.** HOME > **+ ADD DEVICES** finds devices and writes them into `[[home.devices]]` for
+you. SCAN THIS NETWORK listens a few seconds for devices announcing themselves (mDNS and SSDP, as Google
+Home and phones do) and asks each its name: Rokus, Google / Android TVs, Google and Nest speakers, Bose
+SoundTouch, printers and Lutron bridges. Other things it hears (HomeKit, Hue, Sonos, smart TVs) are listed
+as found but not supported yet. Announcements don't cross routers, so for devices on a separate network
+(an IoT network) type its address range (`192.168.3.0/24`, private ranges of up to 256 addresses) or one
+address: those are checked on the few ports these devices answer on. A range check makes many connections
+in a few seconds, which a firewall with intrusion prevention may notice. Tick the devices, name them, and
+ADD (it asks first, keeps a backup of `config.toml`, skips ones already there), then restart. The same
+window lists the cloud accounts (LG, GE, Nest, Ring, Meross, Govee, Blueair, B-hyve, ChargePoint, MOCREO,
+FortiGate), whether each is set up, and what it needs.
+
 **HOME screen.** The HUD's HOME tab (or "show home status") shows every device above, grouped (lights,
 climate, TVs, speakers, appliances, car, cameras, plugs, office), with the internet status and who's home
 across the top and anything needing attention highlighted. Cards have one-touch controls: lights on/off and
