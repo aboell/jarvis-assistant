@@ -18,6 +18,7 @@ import threading
 import webbrowser
 
 from . import ToolRegistry, params
+from ..browser import hand_over
 
 log = logging.getLogger(__name__)
 
@@ -157,7 +158,10 @@ def edge_profile_dir(profile: str, data_dir: str = EDGE_DATA) -> str | None:
 
 
 def open_music(url: str, profile: str = "") -> None:
-    """Open in Edge with the configured profile (signed in to YouTube Music there); else the default browser."""
+    """Open in Edge with the configured profile (signed in to YouTube Music there); else the default browser.
+    During a Remote Jarvis question the page goes back to the device that asked instead (browser.py)."""
+    if hand_over(url):
+        return
     if profile:
         exe, folder = _edge_exe(), edge_profile_dir(profile)
         if exe and folder:

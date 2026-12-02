@@ -93,17 +93,38 @@ class RemoteJarvis:
         self._status_cache = (now, st)
         return st
 
+    @staticmethod
+    def open_pages(pages: list) -> list[str]:
+        """Open here the web pages the other Jarvis's answer opened (http / https only, at most 5)."""
+        import webbrowser
+
+        from .browser import hand_over
+
+        opened = []
+        for p in pages[:5]:
+            url = str((p or {}).get("url", "")).strip() if isinstance(p, dict) else ""
+            u = urlparse(url)
+            if u.scheme not in ("http", "https") or not u.netloc:
+                log.warning("Remote Jarvis sent a page that isn't a web address; not opened")
+                continue
+            if not hand_over(url):            # (asked in turn by another device: it goes on to that one)
+                webbrowser.open(url)
+            opened.append(url)
+        return opened
+
     def ask(self, text: str, on_text=None) -> str:
         """Ask the other Jarvis (its remote conversation) and return its reply."""
         t0 = time.time()
         try:
-            j = self._call("POST", "/v1/ask", {"text": text, "voice": False}, timeout=self.timeout)
+            # open_here: web pages the answer opens come back to open on this PC, not on the other one
+            j = self._call("POST", "/v1/ask", {"text": text, "voice": False, "open_here": True}, timeout=self.timeout)
         except (httpx.ConnectError, httpx.TimeoutException) as e:
             self._status_cache = None
             raise RuntimeError(f"can't reach the other Jarvis at {self.host} ({type(e).__name__})") from None
         reply = str(j.get("reply") or "").strip()
         if not reply:
             raise RuntimeError("the other Jarvis sent no answer")
+        self.open_pages(j.get("open") or [])
         self.last_turn = {"seconds": round(time.time() - t0, 1), "backend": j.get("backend")}
         log.info("Remote Jarvis turn: %.1fs (its %s)", time.time() - t0, j.get("backend"))
         if on_text:

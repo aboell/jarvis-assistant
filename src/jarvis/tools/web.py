@@ -8,6 +8,7 @@ from urllib.parse import quote, quote_plus
 import httpx
 
 from . import ToolRegistry, params
+from ..browser import hand_over
 
 USER_AGENT = "JarvisLocalAssistant/0.1 (personal desktop assistant)"
 _http = httpx.Client(timeout=10, headers={"User-Agent": USER_AGENT}, follow_redirects=True)
@@ -137,7 +138,9 @@ def wikipedia_lookup(topic: str) -> dict | str:
 
 
 def open_web_search(query: str) -> str:
-    webbrowser.open(f"https://www.google.com/search?q={quote_plus(query)}")
+    url = f"https://www.google.com/search?q={quote_plus(query)}"
+    if not hand_over(url):
+        webbrowser.open(url)
     return f"Opened a web search for {query!r} in the browser."
 
 

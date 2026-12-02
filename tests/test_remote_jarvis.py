@@ -61,7 +61,8 @@ def test_ask_sends_what_the_user_said_with_the_key(monkeypatch):
     assert rj.ask("What is 12 times 12?", spoken.append) == "One hundred forty-four." and spoken
     method, url, body, headers = calls[-1]
     assert (method, url) == ("POST", "http://192.168.1.20:8765/v1/ask")
-    assert body == {"text": "What is 12 times 12?", "voice": False} and headers["Authorization"] == f"Bearer {KEY}"
+    assert body == {"text": "What is 12 times 12?", "voice": False, "open_here": True}
+    assert headers["Authorization"] == f"Bearer {KEY}"
 
 
 def test_agent_routes_to_remote_jarvis_and_falls_back(monkeypatch):

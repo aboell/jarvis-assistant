@@ -20,6 +20,7 @@ from urllib.parse import parse_qs, quote_plus, urlparse
 import httpx
 
 from . import ToolRegistry, params
+from ..browser import hand_over
 
 log = logging.getLogger(__name__)
 logging.getLogger("trafilatura").setLevel(logging.ERROR)   # chatty about every page
@@ -231,7 +232,8 @@ def make_tools(feeds: dict, default_count: int):
                 return f"I couldn't find a story about {about}."
             item = found[0]
         if mode == "open":
-            webbrowser.open(item["url"])
+            if not hand_over(item["url"]):
+                webbrowser.open(item["url"])
             return f"Opened \"{item['title']}\" ({item['source']}) in the browser."
         text, source, url = fetch_article(item)
         if source != item["source"] and len(text) >= MIN_ARTICLE:

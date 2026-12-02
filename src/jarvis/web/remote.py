@@ -13,9 +13,11 @@ desk session, and appear in the HUD log tagged CAR.
 
 Endpoints (JSON):
   GET  /v1/ping                       -> {"ok": true, "name": ...}
-  POST /v1/ask   {"text", "voice", "in_car"?, "location"?}
+  POST /v1/ask   {"text", "voice", "in_car"?, "location"?, "open_here"?}
                                       -> {"reply", "backend", "seconds", "audio_wav_base64"?,
-                                          "map"?, "places"?, "navigate"?}
+                                          "map"?, "places"?, "navigate"?, "open"?}
+                 open_here true (a Remote Jarvis asking): web pages the answer opens aren't opened on this PC
+                          but come back as "open" [{"url"}] for the asking device to open
                  location {"lat", "lon", "accuracy_m", "speed_mps", "heading_deg", "age_s", ...} is the
                  phone's GPS fix: context for the model, and the start point of get_eta driving times
                  map      {"id", "url", "caption"}: a picture to show (GET the url with the same key)
@@ -76,6 +78,7 @@ import io
 import ipaddress
 import json
 import logging
+from ..browser import capturing
 import secrets
 import threading
 from ..persona import name as _name
@@ -257,7 +260,8 @@ class RemoteServer:
             self._agent.order = list(desk.order)
         return self._agent
 
-    def _ask_sync(self, text: str, prepare: bool = True, pos: dict | None = None, in_car: bool = False) -> dict:
+    def _ask_sync(self, text: str, prepare: bool = True, pos: dict | None = None, in_car: bool = False,
+                  open_here: bool = False) -> dict:
         from ..tools.route import POSITION_MAX_AGE, position_note
 
         agent = self._get_agent()
@@ -288,11 +292,19 @@ class RemoteServer:
             if trips and trips.trip:
                 note += (f" You're watching the user's drive to {trips.trip['name']} for traffic "
                          "(trip_status for an update, end_trip to stop).")
+            if open_here:
+                note += (" To open a web page, search the web, play music or open a news article, call the tool as "
+                         "usual: the page then opens on the device that asked, not on this PC.")
             note += ")"
             tools.remote, tools.position = True, pos
             tools.turn_map = tools.turn_places = tools.turn_navigate = tools.turn_picture = None
+            pages: list[dict] = []
             try:
-                reply = agent.ask(text + note, on_text=feeder.feed if feeder else None)
+                if open_here:                # pages go back with the answer, to open on the asking device
+                    with capturing() as pages:
+                        reply = agent.ask(text + note, on_text=feeder.feed if feeder else None)
+                else:
+                    reply = agent.ask(text + note, on_text=feeder.feed if feeder else None)
             finally:
                 tools.remote, tools.position = False, None
                 # the note only matters for the current question; keep it out of the saved history
@@ -311,6 +323,8 @@ class RemoteServer:
             reply, pieces = f"{lead}\n\n{reply}", lead_pieces + pieces
         out = {"reply": reply, "backend": agent.last_backend, "seconds": round(time.perf_counter() - t0, 2),
                "sentences": pieces}
+        if pages:
+            out["open"] = pages                 # web pages for the asking device to open
         # what the tools produced for the phone's screen this turn
         if tools.turn_map:
             m = tools.turn_map
@@ -441,7 +455,8 @@ class RemoteServer:
         loop = asyncio.get_running_loop()
         try:
             out = await loop.run_in_executor(None, self._ask_sync, text, self.prepare_default and
-                                             bool(data.get("prepare_speech", True)), pos, in_car)
+                                             bool(data.get("prepare_speech", True)), pos, in_car,
+                                             bool(data.get("open_here")))
         except Exception as e:
             log.exception("remote ask failed")
             return web.json_response({"error": str(e)[:200]}, status=503)

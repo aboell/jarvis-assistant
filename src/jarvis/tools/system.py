@@ -15,6 +15,7 @@ from urllib.parse import urlparse
 import psutil
 
 from . import ToolRegistry, params
+from ..browser import hand_over
 
 
 def get_time() -> str:
@@ -50,7 +51,8 @@ def open_url(url: str) -> str:
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         return "Only http and https web addresses can be opened."
-    webbrowser.open(url)
+    if not hand_over(url):                           # a Remote Jarvis question: it opens where the user is
+        webbrowser.open(url)
     return f"Opened {parsed.netloc} in the browser."
 
 
