@@ -26,6 +26,7 @@ import httpx
 
 from ..config import PROJECT_ROOT
 from . import ToolRegistry, confirm_action, params
+from ..persona import name as _name
 
 log = logging.getLogger(__name__)
 
@@ -471,7 +472,7 @@ class Mailer:
             if a.ms is None:
                 notes.append(f"{a.label} can't be read: Google Advanced Protection blocks other apps from "
                              "Gmail (offer to open it in the browser with open_gmail)" if len(pool) == 1 else
-                             f"{a.label} isn't included: Jarvis can't read Gmail")
+                             f"{a.label} isn't included: {_name()} can't read Gmail")
             elif not a.can_read():
                 notes.append(f"{a.label} isn't signed in for reading yet (run jarvis.exe --email-login)")
             else:
@@ -956,7 +957,7 @@ def register(reg: ToolRegistry, cfg) -> None:
         )
     if any(a.compose_only for a in m.accounts):
         reg.add("open_gmail", "Open the user's Gmail inbox in the browser on the PC, only when the user asks to "
-                "open Gmail (Gmail can't be read by Jarvis directly).", params({}), m.open_gmail)
+                "open Gmail (you can't read Gmail directly).", params({}), m.open_gmail)
     reg.mailer = m
 
 
@@ -969,14 +970,14 @@ def login_all(cfg) -> None:
     for spec in raw.get("accounts", []):
         a = Account(spec, client_id)
         if a.compose_only:
-            print(f"[{a.label}] Gmail in Edge: nothing to set up (Jarvis fills a compose window, you click Send).")
+            print(f"[{a.label}] Gmail in Edge: nothing to set up ({_name()} fills a compose window, you click Send).")
             continue
         if a.ms is not None:
             if a.ms.signed_in():
                 print(f"[{a.label}] already signed in for email ({a.address}).")
                 continue
             try:
-                print(f"[{a.label}] signed in as {a.ms.login()}; Jarvis can now send email from it.")
+                print(f"[{a.label}] signed in as {a.ms.login()}; {_name()} can now send email from it.")
             except Exception as e:
                 print(f"[{a.label}] sign-in failed: {e}")
         else:
@@ -997,4 +998,4 @@ def login_all(cfg) -> None:
                 print(f"  Gmail refused that password: {e}")
                 continue
             save_password(a.address, pw)
-            print(f"  Saved (encrypted for this Windows user). Jarvis can now send from {a.address}.")
+            print(f"  Saved (encrypted for this Windows user). {_name()} can now send from {a.address}.")

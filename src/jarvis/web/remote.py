@@ -78,6 +78,7 @@ import json
 import logging
 import secrets
 import threading
+from ..persona import name as _name
 import time
 import wave
 from datetime import datetime, timedelta
@@ -232,7 +233,7 @@ class RemoteServer:
 
         desk = self.ctl.agent
         if desk is None:
-            raise RuntimeError("Jarvis is still starting")
+            raise RuntimeError(f"{_name()} is still starting")
         if self._agent is None:
             self._agent = Agent(self.cfg, desk.tools, voice=True)
             self._agent.on_event = self.hub.publish
@@ -499,10 +500,10 @@ class RemoteServer:
 
         pos = parse_location(data.get("location"))
         if self.ctl.agent is None:           # the first seconds after a restart: the tools aren't loaded yet
-            return web.json_response({"ok": False, "error": "Jarvis is still starting."}, status=503)
+            return web.json_response({"ok": False, "error": f"{_name()} is still starting."}, status=503)
         trips = self._trips()
         if trips is None:
-            return web.json_response({"ok": False, "error": "Routing isn't set up on the home Jarvis."}, status=501)
+            return web.json_response({"ok": False, "error": f"Routing isn't set up on the home {_name()}."}, status=501)
         t = trips.trip                       # read once: the monitor thread can clear it
         if t is None:
             return web.json_response({"ok": True, "trip": None})
@@ -540,13 +541,13 @@ class RemoteServer:
         from ..tools.route import TripError, parse_location
 
         if self.ctl.agent is None:
-            return web.json_response({"ok": False, "error": "Jarvis is still starting."}, status=503)
+            return web.json_response({"ok": False, "error": f"{_name()} is still starting."}, status=503)
         dest = str(data.get("destination") or "").strip()
         if not dest:
             return web.json_response({"ok": False, "error": "No destination."}, status=400)
         trips = self._trips()
         if trips is None:
-            return web.json_response({"ok": False, "error": "Routing isn't set up on the home Jarvis."}, status=501)
+            return web.json_response({"ok": False, "error": f"Routing isn't set up on the home {_name()}."}, status=501)
         trips.set_position(parse_location(data.get("location")))
         lat, lon = _coord(data.get("lat"), 90), _coord(data.get("lon"), 180)
         if lat is None or lon is None:
@@ -596,7 +597,7 @@ class RemoteServer:
             body = {}
         action = str(body.get("action", "")).lower()
         if action not in home_view.CONTROL_ACTIONS:
-            return web.json_response({"error": f"{action!r} isn't available as a button; ask Jarvis instead"},
+            return web.json_response({"error": f"{action!r} isn't available as a button; ask {_name()} instead"},
                                      status=400)
         home, dev = self._home_device(str(body.get("name", "")))
         if dev is None:

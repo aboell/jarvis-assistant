@@ -15,6 +15,7 @@ import httpx
 
 from . import config_editor
 from .config import DEFAULT_CONFIG, ConfigError, _is_local_address
+from .persona import name as _name
 
 log = logging.getLogger(__name__)
 
@@ -111,7 +112,7 @@ def probe(url: str, model: str = "") -> dict:
             if new_ctx and new_ctx < MIN_CONTEXT:
                 raise RuntimeError(f"Ollama still gave it {new_ctx:,} tokens")
             out.update(model=new, context=new_ctx or WANT_CONTEXT, models_added=[new],
-                       adjusted=f"Ollama had given {model} only {ctx:,} tokens of context, too little for Jarvis, "
+                       adjusted=f"Ollama had given {model} only {ctx:,} tokens of context, too little for {_name()}, "
                                 f"so I made {new} with {WANT_CONTEXT // 1024}k (same model, no extra disk space) "
                                 "and will use that.")
             return out
@@ -121,7 +122,7 @@ def probe(url: str, model: str = "") -> dict:
         from .agent import CONTEXT_HELP
 
         out.update(ok=False, error=f"{model} answered, but it's loaded with only {ctx:,} tokens of context. "
-                                   f"Jarvis needs at least {MIN_CONTEXT:,} (16k is best). {CONTEXT_HELP} "
+                                   f"{_name()} needs at least {MIN_CONTEXT:,} (16k is best). {CONTEXT_HELP} "
                                    "Then click TEST again.")
     return out
 

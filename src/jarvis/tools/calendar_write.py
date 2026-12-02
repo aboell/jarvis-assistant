@@ -22,6 +22,7 @@ import httpx
 from ..config import PROJECT_ROOT
 from . import ToolRegistry, confirm_action, params
 from .calendar import GRAPH, MicrosoftAccount, _windows_tz, invalidate
+from ..persona import name as _name
 
 log = logging.getLogger(__name__)
 
@@ -516,7 +517,7 @@ def login_all(cfg, only: str = "") -> None:
                 continue
             try:
                 c.account.login()
-                print(f"[{c.label}] signed in; Jarvis can now add, move and cancel events.")
+                print(f"[{c.label}] signed in; {_name()} can now add, move and cancel events.")
             except Exception as e:
                 print(f"[{c.label}] sign-in failed: {e}")
         elif getattr(c, "compose_only", False):

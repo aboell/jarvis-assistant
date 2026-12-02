@@ -50,6 +50,7 @@
     window.dispatchEvent(new CustomEvent("jarvis:view", { detail: b.dataset.view }));
   }));
   $("brand-name").textContent = (J.name || "JARVIS").toUpperCase();
+  const NAME = J.name || "Jarvis";                // the assistant's name, for text shown here
 
   // ------------------------------------------------------------------ clock
   function tick() {
@@ -348,7 +349,7 @@
     $("speak-toggle").disabled = !settings.voice_available;
     $("talk").disabled = !settings.voice_available;
     $("mic-sub").textContent = settings.voice_available
-      ? (settings.mic ? 'Live · wake word "Hey Jarvis"' : "Muted — Jarvis isn't listening")
+      ? (settings.mic ? `Live · wake word "${J.wake || "Hey Jarvis"}"` : `Muted — ${NAME} isn't listening`)
       : "Voice not running (text mode)";
     // collapsed AUDIO: one line, green = on, red = off
     const micOn = settings.voice_available && settings.mic, spkOn = settings.voice_available && settings.speak;
@@ -805,7 +806,7 @@
       ["What's the temperature inside?", "The Nest: “set the heat to 70”, “turn it down 2 degrees”, “eco mode”, “run the fan for 15 minutes”"],
       ["Put Netflix on the bedroom TV", "Rokus and Google TVs: “turn off the basement TV”, “volume up on the living room TV”, “mute”"],
       ["Kitchen speaker volume 30", "Google speakers and the Bose: “pause the office speaker”, “turn on the basement soundbar”"],
-      ["Is the laundry done?", "LG washer and dryer: stage and time left; Jarvis also says when a cycle ends"],
+      ["Is the laundry done?", `LG washer and dryer: stage and time left; ${NAME} also says when a cycle ends`],
       ["Are the dishes clean?", "The GE dishwasher; announced when it finishes"],
       ["Is the car charging?", "ChargePoint: kWh and miles added; “start charging the car”, “stop charging”"],
       ["Show me the backyard camera", "Ring: the latest picture; “are the cameras online?”, “any motion outside?”"],
@@ -824,9 +825,9 @@
       ["What's the latest news?", "Headlines (or a topic: “cybersecurity news”)"],
       ["How long to drive to …?", "Travel time with traffic"],
       ["Play … radio", "Music on YouTube Music; pause, skip and volume too"],
-      ["Stop", "Say “Hey Jarvis, stop” to cut a reply off"],
+      ["Stop", `Say “${J.wake || "Hey Jarvis"}, stop” to cut a reply off`],
     ]],
-    ["JARVIS", [
+    [NAME.toUpperCase(), [
       ["Switch to Claude", "Or “use the AI server”, “use this PC”, “back to auto”"],
       ["Speak faster", "Also: change voice, “keep music at 30 percent while you talk”"],
     ]],
@@ -973,7 +974,7 @@
   function setLink(ok) {
     $("link-dot").className = `dot ${ok ? "ok" : "bad"}`;
     $("link-text").textContent = ok ? "ONLINE" : "RECONNECTING";
-    if (!ok) setState("offline", "Connection to Jarvis lost");
+    if (!ok) setState("offline", `Connection to ${NAME} lost`);
   }
   // Lost the connection: wait for Jarvis to answer again. A restarted Jarvis has a new
   // token, so this page can't rejoin it; reload instead (no new tab needed).

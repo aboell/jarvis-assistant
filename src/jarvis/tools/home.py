@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 
 from ..config import PROJECT_ROOT
 from . import ToolRegistry, params
+from ..persona import name as _name
 
 log = logging.getLogger(__name__)
 DATA = PROJECT_ROOT / "data" / "home"
@@ -66,7 +67,7 @@ ATV_KEYS = {"home": "HOME", "back": "BACK", "select": "DPAD_CENTER", "ok": "DPAD
             "volume down": "VOLUME_DOWN", "input": "TV_INPUT", "guide": "GUIDE", "settings": "SETTINGS"}
 
 
-LIMITED = ("NOT DONE: this Roku only allows status checks from Jarvis. On the TV: Settings > System > Advanced "
+LIMITED = ("NOT DONE: this Roku only allows status checks from this PC. On the TV: Settings > System > Advanced "
            "system settings > Control by mobile apps > Network access > set it to Default (or Permissive).")
 
 
@@ -471,7 +472,7 @@ class AndroidTV:
         try:
             return self.loop.run(self._session(run), 20)
         except NeedsPairing:
-            return (f"NOT DONE: the {self.dev.name} isn't paired with Jarvis yet. Offer to pair it: call home with "
+            return (f"NOT DONE: the {self.dev.name} isn't paired with {_name()} yet. Offer to pair it: call home with "
                     f"device '{self.dev.name}', action 'pair' (a code will appear on the TV).")
         except (asyncio.TimeoutError, TimeoutError, OSError):
             return f"The {self.dev.name} didn't answer; it may be fully powered off or unplugged."
@@ -1132,7 +1133,7 @@ def register(reg: ToolRegistry, cfg) -> None:
 
         hist = hh.reader()
         if hist is None:
-            return "There's no home history yet: Jarvis records it while the HUD is running."
+            return f"There's no home history yet: {_name()} records it while the HUD is running."
         start, end, label = hh.parse_period(period)
         if not device.strip():                        # "what was on the most this week"
             rows = []

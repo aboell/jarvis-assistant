@@ -80,8 +80,10 @@ ollama_context = 0
 # reasoning_effort = "low"  # minimal / low / medium / high: low keeps spoken answers quick
 # timeout = 150
 [assistant]
+# The assistant's name: how it introduces itself, and what the HUD and its messages call it. The wake word
+# stays "Hey Jarvis" unless you also train one for the new name ([voice] wake_word, docs/wake-word.md).
 name = "Jarvis"
-# How Jarvis addresses you, e.g. "Sam" or "sir". Leave empty for neither.
+# How the assistant addresses you, e.g. "Sam" or "sir". Leave empty for neither.
 user_name = ""
 # Default place for weather questions, e.g. "Springfield, Illinois". Leave empty to
 # have Jarvis ask.
@@ -134,8 +136,13 @@ tts_speed = 1.15            # 1.0 = normal; higher = faster
 # Part of the device name, e.g. "BRIO" or "USB Condenser". Empty = Windows default.
 input_device = ""
 output_device = ""
-# Wake word for --wake mode (openWakeWord built-in: hey_jarvis, alexa, hey_mycroft)
+# The wake word. Built in: "hey_jarvis", "alexa", "hey_mycroft". Renaming the assistant doesn't change
+# it: for "Hey Friday", train a custom model (docs/wake-word.md, about an hour, mostly unattended) and
+# give its file here, e.g. "models/wakeword/hey_friday.onnx" (relative to the Jarvis folder).
 wake_word = "hey_jarvis"
+# What to say to wake it, as shown in the HUD. Empty = worked out from wake_word ("Hey Jarvis", or a custom
+# model's file name: hey_friday.onnx -> "Hey Friday").
+wake_phrase = ""
 wake_threshold = 0.5        # raise if it triggers falsely, lower if it misses you
 silence_seconds = 0.6       # pause length that ends your sentence
 # While Jarvis talks, other apps (music, videos) drop to this percent of their volume

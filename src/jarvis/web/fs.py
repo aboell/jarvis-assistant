@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 
 import psutil
+from ..persona import name as _name
 
 _cache: dict[str, tuple[float, dict]] = {}
 _lock = threading.Lock()
@@ -133,7 +134,7 @@ def scan(path: str, keep_depth: int = 4, top: int = 16, time_limit: float = 40.0
          refresh: bool = False) -> dict:
     p = os.path.abspath(path)  # not resolve(): keep mapped drives as M:\ rather than UNC
     if not is_allowed(p):
-        raise PermissionError(f"{path} is outside the folders Jarvis may map")
+        raise PermissionError(f"{path} is outside the folders {_name()} may map")
     if not os.path.isdir(p):
         raise FileNotFoundError(f"Not a folder: {path}")
     key = f"{p}|{keep_depth}|{top}"

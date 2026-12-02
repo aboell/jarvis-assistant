@@ -178,7 +178,7 @@
     if (d.timelines.length === 1 && cur.range !== "24h") parts.push(daily(d.daily));
     for (const c of d.charts) parts.push(lineChart(c, x0, x1));
     parts.push(lists(d));
-    body.innerHTML = parts.join("") || `<div class="home-wait">${d.empty ? "No history yet: Jarvis starts recording when the HUD runs." : "Nothing recorded in this period yet."}</div>`;
+    body.innerHTML = parts.join("") || `<div class="home-wait">${d.empty ? `No history yet: ${J.name || "Jarvis"} starts recording when the HUD runs.` : "Nothing recorded in this period yet."}</div>`;
   }
 
   async function load() {

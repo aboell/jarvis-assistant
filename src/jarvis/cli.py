@@ -201,6 +201,9 @@ def main() -> None:
     except ConfigError as e:
         console.print(f"[red]Config error:[/] {e}")
         sys.exit(2)
+    from . import persona
+
+    persona.attach(cfg)              # the name, wake phrase and form of address, before anything is shown
 
     if args.calendar_login is not None:
         from .tools.calendar import login_all

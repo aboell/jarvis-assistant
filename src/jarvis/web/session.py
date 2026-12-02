@@ -12,6 +12,7 @@ from .appwindow import open_hud
 from .appwindow import wanted as app_window_wanted
 from .hub import Controller, Hub
 from .server import WebServer
+from ..persona import name as _name
 
 log = logging.getLogger(__name__)
 console = Console()
@@ -90,7 +91,7 @@ def _jarvis_already_running(port: int) -> bool:
 def run_web(cfg, voice: bool = True, wake: bool = True, overlay: bool = False,
             open_browser: bool = True, port: int = 8765) -> None:
     if _jarvis_already_running(port):
-        console.print(f"[red]Jarvis is already running[/] (its HUD is at http://127.0.0.1:{port}/). Close that one "
+        console.print(f"[red]{_name()} is already running[/] (its HUD is at http://127.0.0.1:{port}/). Close that one "
                       "first: its window, or jarvis.exe in Task Manager. Two copies would both listen and answer.")
         raise SystemExit(1)
     hub = Hub()
@@ -99,10 +100,10 @@ def run_web(cfg, voice: bool = True, wake: bool = True, overlay: bool = False,
     server.start()
     if not server.ready.is_set():
         console.print(f"[red]The HUD couldn't start on port {port}[/] (another program is using it?). "
-                      f"Start Jarvis with a different port, e.g. Start-Jarvis.cmd --web --port {port + 1}")
+                      f"Start {_name()} with a different port, e.g. Start-Jarvis.cmd --web --port {port + 1}")
         raise SystemExit(1)
     url = f"{server.url}"
-    console.print(f"[bold cyan]Jarvis HUD:[/] {url}  [dim](this PC only)[/]")
+    console.print(f"[bold cyan]{_name()} HUD:[/] {url}  [dim](this PC only)[/]")
     if open_browser:
         def open_if_no_page():
             # An already-open HUD page notices the restart (it checks every 1.5 s), reloads

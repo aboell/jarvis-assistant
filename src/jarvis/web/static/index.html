@@ -6,14 +6,14 @@
   <title>__JARVIS_NAME__ HUD</title>
   <link rel="stylesheet" href="/static/style.css">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='none' stroke='%2335e3ff' stroke-width='3'/%3E%3Ccircle cx='16' cy='16' r='6' fill='%2335e3ff'/%3E%3C/svg%3E">
-  <script>window.JARVIS = { token: "__JARVIS_TOKEN__", name: "__JARVIS_NAME__", launch: "__JARVIS_LAUNCH__" };</script>
+  <script>window.JARVIS = { token: "__JARVIS_TOKEN__", name: "__JARVIS_NAME__", wake: "__JARVIS_WAKE__", launch: "__JARVIS_LAUNCH__" };</script>
 </head>
 <body>
 <header>
   <div class="brand">
     <div class="brand-mark"></div>
     <div>
-      <div class="brand-name" id="brand-name">JARVIS</div>
+      <div class="brand-name" id="brand-name">__JARVIS_NAME_UP__</div>
       <div class="brand-sub">LOCAL INTELLIGENCE SYSTEM</div>
     </div>
   </div>
@@ -21,14 +21,14 @@
     <button class="tab active" data-view="core" role="tab">CORE</button>
     <button class="tab" data-view="fs" role="tab">FILESYSTEM</button>
     <button class="tab" data-view="home" role="tab">HOME</button>
-    <button class="tab" data-view="settings" role="tab" title="Jarvis's settings (config.toml)">SETTINGS</button>
+    <button class="tab" data-view="settings" role="tab" title="__JARVIS_NAME__'s settings (config.toml)">SETTINGS</button>
   </nav>
   <div class="header-right">
-    <button class="focus-btn stop-btn" id="hdr-stop" title="Stop what Jarvis is doing now (Esc) — he keeps listening">■ STOP</button>
+    <button class="focus-btn stop-btn" id="hdr-stop" title="Stop what __JARVIS_NAME__ is doing now (Esc); it keeps listening">■ STOP</button>
     <button class="focus-btn" id="cmds-btn" title="Quick commands: what you can say (?)" aria-expanded="false" aria-controls="cmds">⌘ COMMANDS</button>
     <button class="focus-btn" id="focus-btn" title="Focus view: just the orb (F)">◉ FOCUS</button>
     <div class="wx" id="wx" title="Weather"></div>
-    <span class="link-dot" title="Connection to Jarvis"><span class="dot" id="link-dot"></span><span id="link-text">LINKING</span></span>
+    <span class="link-dot" title="Connection to __JARVIS_NAME__"><span class="dot" id="link-dot"></span><span id="link-text">LINKING</span></span>
     <div class="clock" id="clock">--:--<small>--</small></div>
   </div>
 </header>
@@ -75,7 +75,7 @@
         <div class="mini audio-mini" id="audio-mini"></div>
         <div class="full">
         <div class="toggle-row">
-          <div>Microphone<span class="sub" id="mic-sub">Wake word: "Hey Jarvis"</span></div>
+          <div>Microphone<span class="sub" id="mic-sub">Wake word: "__JARVIS_WAKE__"</span></div>
           <label class="switch"><input type="checkbox" id="mic-toggle"><span></span></label>
         </div>
         <div class="meter ticks"><i id="mic-meter"></i></div>
@@ -120,10 +120,10 @@
         <button type="button" class="talk" id="talk" title="Talk (no wake word needed)">
           <svg viewBox="0 0 24 24"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-2.08A7 7 0 0 0 19 12h-2z"/></svg>
         </button>
-        <button type="button" class="talk stop" id="stop" title="Stop talking (Esc) — or say “Hey Jarvis”" hidden>
+        <button type="button" class="talk stop" id="stop" title="Stop talking (Esc), or say “__JARVIS_WAKE__”" hidden>
           <svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>
         </button>
-        <input id="text" placeholder="Type a command for Jarvis…" aria-label="Message">
+        <input id="text" placeholder="Type a command for __JARVIS_NAME__…" aria-label="Message">
         <button class="send" type="submit">SEND</button>
       </form>
     </div>
@@ -207,8 +207,8 @@
         <button class="btn" id="cfg-raw-btn" title="Edit config.toml as text">EDIT FILE</button>
         <button class="btn" id="cfg-discard" disabled>DISCARD</button>
         <button class="btn primary" id="cfg-save" disabled>SAVE</button>
-        <button class="btn" id="cfg-restart" hidden title="Restart Jarvis so saved settings take effect">RESTART JARVIS</button>
-        <button class="btn danger" id="cfg-quit" title="Stop Jarvis completely: voice, announcements and this HUD">QUIT JARVIS</button>
+        <button class="btn" id="cfg-restart" hidden title="Restart __JARVIS_NAME__ so saved settings take effect">RESTART __JARVIS_NAME_UP__</button>
+        <button class="btn danger" id="cfg-quit" title="Stop __JARVIS_NAME__ completely: voice, announcements and this HUD">QUIT __JARVIS_NAME_UP__</button>
       </div>
       <div class="cfg-body" id="cfg-body"><div class="cfg-empty">Loading settings…</div></div>
     </div>
@@ -297,20 +297,20 @@
 <div class="cmds" id="cmds" role="dialog" aria-label="Quick commands" hidden>
   <div class="panel cmds-panel">
     <div class="cmds-head">
-      <h2>QUICK COMMANDS<span class="tag">SAY “HEY JARVIS”, THEN… · CLICK ONE TO TYPE IT</span></h2>
+      <h2>QUICK COMMANDS<span class="tag">SAY “__JARVIS_WAKE_UP__”, THEN… · CLICK ONE TO TYPE IT</span></h2>
       <button class="btn" type="button" id="cmds-close" title="Close (Esc)">✕ CLOSE</button>
     </div>
     <div class="cmds-grid" id="cmds-grid"></div>
   </div>
 </div>
 
-<div class="splash" id="splash" role="dialog" aria-label="Start Jarvis">
+<div class="splash" id="splash" role="dialog" aria-label="Start __JARVIS_NAME__">
   <canvas id="splash-orb"></canvas>
   <div class="splash-text">
     <div class="splash-title" id="splash-title">J A R V I S</div>
     <div class="splash-sub">LOCAL INTELLIGENCE SYSTEM</div>
     <button class="splash-go" id="splash-go">[ CLICK TO INITIALIZE ]</button>
-    <div class="splash-note"><b>● VOICE ON</b> — JARVIS SPEAKS</div>
+    <div class="splash-note"><b>● VOICE ON</b> — __JARVIS_NAME_UP__ SPEAKS</div>
   </div>
   <button class="splash-silent" id="splash-silent">ENTER SILENT →</button>
 </div>

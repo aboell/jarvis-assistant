@@ -22,6 +22,7 @@ import sys
 import time
 
 from ..config import PROJECT_ROOT
+from ..persona import name as _name
 
 log = logging.getLogger(__name__)
 logging.getLogger("gehomesdk").setLevel(logging.ERROR)
@@ -153,7 +154,7 @@ class GeHome:
             return self.dishwasher_command(a, DW_COMMANDS[action])
         if action not in ("status", ""):
             return ("The dishwasher can be started, paused or cancelled; other GE appliances are read-only."
-                    if dev.kind == "dishwasher" else "Jarvis only reads this GE appliance (no remote control).")
+                    if dev.kind == "dishwasher" else f"{_name()} only reads this GE appliance (no remote control).")
         if dev.kind == "dishwasher":
             return dishwasher_summary(lambda code: self._value(a, code))
         r = self.readings(dev.ref)

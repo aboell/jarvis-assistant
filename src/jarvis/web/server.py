@@ -23,6 +23,7 @@ from aiohttp import WSMsgType, web
 from . import fs, preview
 from .fsmap import PC, FsMap
 from .hub import Controller, Hub
+from ..persona import name as _name
 
 log = logging.getLogger(__name__)
 STATIC = Path(__file__).parent / "static"
@@ -193,9 +194,19 @@ class WebServer:
 
     # ------------------------------------------------------------ pages
     async def index(self, request):
-        html = (STATIC / "index.html").read_text(encoding="utf-8")
-        html = html.replace("__JARVIS_TOKEN__", self.token).replace("__JARVIS_NAME__", self.cfg.assistant.name)
-        html = html.replace("__JARVIS_LAUNCH__", self.launch)
+        import html as _html
+
+        from .. import persona
+
+        page = (STATIC / "index.html").read_text(encoding="utf-8")
+        name = persona.name() if persona.NAME != "Jarvis" else (self.cfg.assistant.name or "Jarvis")
+        wake = persona.WAKE
+        # the page's own globals (a JS string literal), then the visible text (HTML-escaped)
+        page = page.replace('"__JARVIS_NAME__"', json.dumps(name)).replace('"__JARVIS_WAKE__"', json.dumps(wake))
+        for key, value in (("__JARVIS_NAME_UP__", name.upper()), ("__JARVIS_NAME__", name),
+                           ("__JARVIS_WAKE_UP__", wake.upper()), ("__JARVIS_WAKE__", wake)):
+            page = page.replace(key, _html.escape(value))
+        html = page.replace("__JARVIS_TOKEN__", self.token).replace("__JARVIS_LAUNCH__", self.launch)
         # stamp script/style URLs with their file's change time: a changed file is never served from cache
         html = re.sub(r'(/static/[\w./-]+\.(?:js|css))"',
                       lambda m: f'{m.group(1)}?v={int((STATIC / m.group(1)[8:]).stat().st_mtime)}"'
@@ -254,8 +265,14 @@ class WebServer:
     async def config_get(self, request):
         from .. import config_editor, restart
 
+        from ..persona import named
+
         snap = await asyncio.to_thread(config_editor.snapshot)
         snap["can_restart"] = restart.available()
+        for sec in (snap.get("schema") or {}).get("sections", []):      # the help text says the assistant's name
+            sec["help"] = named(sec.get("help"))
+            for f in sec.get("fields", []):
+                f["help"] = named(f.get("help"))
         return web.json_response(snap, headers={"Cache-Control": "no-store"})
 
     async def config_post(self, request):
@@ -549,7 +566,7 @@ class WebServer:
         reg = self._reg()
         vips = getattr(reg, "vips", None)
         if vips is None:
-            return web.json_response({"error": "Jarvis is still starting"}, status=503)
+            return web.json_response({"error": f"{_name()} is still starting"}, status=503)
         data = await request.json()
         a = str(data.get("action", ""))
         try:
@@ -574,7 +591,7 @@ class WebServer:
     async def focus_post(self, request):
         focus = getattr(self._reg(), "focus", None)
         if focus is None:
-            return web.json_response({"error": "Jarvis is still starting"}, status=503)
+            return web.json_response({"error": f"{_name()} is still starting"}, status=503)
         data = await request.json()
         if data.get("action") == "stop":
             summary = focus.stop()
@@ -617,7 +634,7 @@ class WebServer:
                                           "pending": True}, status=503)
         if not path or not fs.is_allowed(path):
             return web.json_response(
-                {"error": f"{path or '(empty)'} is outside the folders Jarvis may map. "
+                {"error": f"{path or '(empty)'} is outside the folders {_name()} may map. "
                           "Allowed: " + ", ".join(fs._allowed or ["none configured"])}, status=403)
         deep = bool(data.get("deep"))
         job = secrets.token_hex(6)

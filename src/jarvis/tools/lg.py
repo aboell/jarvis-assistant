@@ -20,6 +20,7 @@ import time
 import uuid
 
 from ..config import PROJECT_ROOT
+from ..persona import name as _name
 
 log = logging.getLogger(__name__)
 CLIENT_ID_FILE = PROJECT_ROOT / "data" / "home" / "lg_client_id"
@@ -115,7 +116,7 @@ class LG:
 
     def act(self, dev, action: str, value: str) -> str:
         if action not in ("status", "", "time", "remaining"):
-            return ("Jarvis only reads the LG appliances (state and time left); starting or stopping them "
+            return (f"{_name()} only reads the LG appliances (state and time left); starting or stopping them "
                     "has to be done at the machine.")
         return describe(dev.name, self.state(dev))
 

@@ -33,7 +33,7 @@
   function you() {
     const named = A.address && !["sir", "ma'am"].includes(A.address);
     return `<p class="su-lead">A few questions to get started. You can change any answer later in SETTINGS.</p>
-      ${field("Assistant's name", text("name", "Jarvis"))}
+      ${field("Assistant's name", text("name", "Jarvis"), `The wake word stays "${J.wake || "Hey Jarvis"}" unless you add a custom wake-word model (see docs/wake-word.md).`)}
       <div class="su-field"><span>How should it address you?</span>
         <div class="su-row">
           <label class="su-pill"><input type="radio" name="addr" value="" ${!A.address ? "checked" : ""}> No title</label>
@@ -59,8 +59,8 @@
       <div class="su-sub" id="su-ai-detail">${aiDetail()}</div>`;
   }
   function aiDetail() {
-    if (A.ai === "claude") return `<p class="su-note">Jarvis will ask Claude first. Add a local server later in SETTINGS for speed and for when you're offline.</p>`;
-    if (A.ai === "chatgpt") return `<p class="su-note">Jarvis will ask ChatGPT first (through Codex, on your plan's usage; never an API key). Add a local server later in SETTINGS for speed and for when you're offline.</p>`;
+    if (A.ai === "claude") return `<p class="su-note">${esc(A.name || "Jarvis")} will ask Claude first. Add a local server later in SETTINGS for speed and for when you're offline.</p>`;
+    if (A.ai === "chatgpt") return `<p class="su-note">${esc(A.name || "Jarvis")} will ask ChatGPT first (through Codex, on your plan's usage; never an API key). Add a local server later in SETTINGS for speed and for when you're offline.</p>`;
     let where = "";
     if (A.ai === "local") where = `<div class="su-row">${radio("server", "lmstudio", "LM Studio")}${radio("server", "ollama", "Ollama")}${radio("server", "other", "Other")}</div>`
       + (A.server === "other" ? field("Address", text("url", "http://localhost:1234/v1"),
@@ -95,7 +95,7 @@
   function privacy() {
     return `<p class="su-lead">Private things stay off unless you turn them on.</p>
       <div class="su-group"><b>Text messages</b>
-        <p class="su-note">${info.phone_link ? "Microsoft Phone Link is set up on this PC, so Jarvis could read your phone's texts (it can't send any)."
+        <p class="su-note">${info.phone_link ? `Microsoft Phone Link is set up on this PC, so ${esc(A.name || "Jarvis")} could read your phone's texts (it can't send any).`
           : "Phone Link isn't set up on this PC. You can turn this on later in SETTINGS once it is."}</p>
         ${check("texts_show", "Show my texts", "On the HUD, and when you ask \"any new texts?\".")}
         ${check("texts_announce", "Say new texts out loud", "Anyone nearby will hear them. Speak off, quiet hours and focus mode still apply.", !A.texts_show)}
@@ -200,10 +200,10 @@
       const r = await fetch(path, { method: "POST", signal: ctl.signal, body: JSON.stringify(body),
         headers: { "X-Jarvis-Token": J.token, "Content-Type": "application/json" } });
       const text = await r.text();
-      try { return JSON.parse(text); } catch { return { error: `Jarvis answered ${r.status}: ${text.slice(0, 120) || "(empty)"}` }; }
+      try { return JSON.parse(text); } catch { return { error: `${J.name || "Jarvis"} answered ${r.status}: ${text.slice(0, 120) || "(empty)"}` }; }
     } catch (e) {
-      return { error: e.name === "AbortError" ? `No answer after ${seconds} s. See the Jarvis window or jarvis.log.`
-        : `Couldn't reach Jarvis (${e.message}). Is it still running?` };
+      return { error: e.name === "AbortError" ? `No answer after ${seconds} s. See the ${J.name || "Jarvis"} window or jarvis.log.`
+        : `Couldn't reach ${J.name || "Jarvis"} (${e.message}). Is it still running?` };
     } finally { clearTimeout(timer); }
   }
 

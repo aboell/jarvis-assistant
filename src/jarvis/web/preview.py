@@ -18,6 +18,7 @@ import threading
 from pathlib import Path
 
 from . import fs
+from ..persona import name as _name
 
 log = logging.getLogger(__name__)
 
@@ -46,7 +47,7 @@ class PreviewError(Exception):
 def _check(path: str) -> str:
     p = os.path.abspath(path)
     if not fs.is_allowed(p):
-        raise PermissionError("That file is outside the folders Jarvis may read.")
+        raise PermissionError(f"That file is outside the folders {_name()} may read.")
     if not os.path.isfile(p):
         raise FileNotFoundError("That file no longer exists.")
     return p

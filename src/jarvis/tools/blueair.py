@@ -286,7 +286,7 @@ def _auth() -> None:
         print(f"  {d.get('name')}  ({d.get('type')})")
     if not devices:
         print("  No devices on this account in the newer (AWS) Blueair cloud. Older Classic / Sense models use a",
-              "different API; tell Jarvis's developer the model name.")
+              "different API; tell the developer the model name.")
 
 
 if __name__ == "__main__":

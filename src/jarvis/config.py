@@ -82,6 +82,9 @@ class VoiceConfig:
     input_device: str = ""
     output_device: str = ""
     wake_word: str = "hey_jarvis"
+    # What to say to wake it, shown in the HUD; "" = worked out from wake_word ("Hey Jarvis", or a custom
+    # model's file name: hey_friday.onnx -> "Hey Friday")
+    wake_phrase: str = ""
     wake_threshold: float = 0.5
     # Say the wake word while Jarvis is talking to stop it and give a new command.
     barge_in: bool = True

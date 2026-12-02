@@ -101,7 +101,7 @@
       if (my !== req) return;
       if (body.result) { scanning = null; show(body.result); return; }     // instant, from the file index
       if (body.pending) {
-        status(`<div><div class="spinner"></div><div class="big">MEASURING</div>Jarvis is adding up the file index — a few seconds after a start…</div>`);
+        status(`<div><div class="spinner"></div><div class="big">MEASURING</div>${esc(J.name || "Jarvis")} is adding up the file index — a few seconds after a start…</div>`);
         pendingRetry = setTimeout(() => { if (my === req) startScan(path); }, 1500);
         return;
       }

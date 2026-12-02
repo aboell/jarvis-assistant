@@ -24,6 +24,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from . import ToolRegistry, params
+from ..persona import name as _name
 
 log = logging.getLogger(__name__)
 
@@ -163,7 +164,7 @@ class SyncBack:
             out = f"Started SyncBack for {self._list(todo)}; it runs in the background."
         if busy:
             out += f" {self._list(busy)} {'is' if len(busy) == 1 else 'are'} already running."
-        return out.strip() + " Confirm in a few words; Jarvis will say when it's finished."
+        return out.strip() + f" Confirm in a few words; {_name()} will say when it's finished."
 
     def sync_status(self, profile: str = "") -> str:
         names = self.match(profile) if profile else self.profiles()

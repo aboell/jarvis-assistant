@@ -42,9 +42,9 @@ class Setting:
 
 SETTINGS: dict[str, Setting] = {
     "greeting": Setting("assistant", "greeting", str,
-                        "What Jarvis says when it starts. {user} = the user's name, {name} = Jarvis's name. "
+                        "What the assistant says when it starts. {user} = the user's name, {name} = the assistant's name. "
                         "Empty = the default greeting."),
-    "user_name": Setting("assistant", "user_name", str, "What Jarvis calls the user."),
+    "user_name": Setting("assistant", "user_name", str, "What the assistant calls the user."),
     "humor": Setting("assistant", "humor", int,
                      "How much sarcasm and humor: 0 = strictly professional, 5 = dry wit, 10 = maximum sass.", 0, 10),
     "personality": Setting("assistant", "personality", str,
@@ -55,15 +55,15 @@ SETTINGS: dict[str, Setting] = {
                            "Length of pauses at commas inside a sentence: 1.0 = the voice's natural pause, "
                            "0.5 = half, 0.25 = very short.", 0.1, 1.0),
     "voice": Setting("voice", "tts_voice", str,
-                     "Jarvis's voice: " + ", ".join(sorted(VOICES)) + " (British: daniel, george, lewis, fable, "
+                     "The assistant's voice: " + ", ".join(sorted(VOICES)) + " (British: daniel, george, lewis, fable, "
                      "emma, isabella, alice, lily)."),
     "follow_up_seconds": Setting("voice", "follow_up_seconds", float,
-                                 "How long Jarvis keeps listening for a follow-up after answering.", 0, 20),
+                                 "How long the assistant keeps listening for a follow-up after answering.", 0, 20),
     "end_of_speech_pause": Setting("voice", "silence_seconds", float,
                                    "How long a pause means the user has finished talking (shorter = faster "
                                    "replies, but may cut the user off).", 0.3, 3.0),
     "music_volume_while_speaking": Setting("voice", "duck_percent", int,
-                                           "How loud other apps (music, videos) stay while Jarvis talks, as a "
+                                           "How loud other apps (music, videos) stay while the assistant talks, as a "
                                            "percent of their volume: 20 = quiet, 0 = silent, 100 = not lowered.",
                                            0, 100),
 }

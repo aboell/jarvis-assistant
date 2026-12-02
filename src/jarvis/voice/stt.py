@@ -128,9 +128,19 @@ class WakeWord:
     def __init__(self, model_name: str = "hey_jarvis", threshold: float = 0.5):
         import openwakeword.model as oww
 
-        from .models import wakeword_models
+        from .models import MODELS, wakeword_models
 
-        wakeword_models(model_name)          # downloaded the first time
+        wakeword_models(model_name)          # downloaded the first time (custom models: only the shared ones)
+        if model_name.lower().endswith((".onnx", ".tflite")):   # a custom wake word (docs/wake-word.md)
+            from pathlib import Path
+
+            path = Path(model_name)
+            if not path.is_absolute():
+                path = MODELS.parent / path                    # relative to the Jarvis folder
+            path = path.with_suffix(".onnx")
+            if not path.exists():
+                raise FileNotFoundError(f"Custom wake-word model not found: {path} (see docs/wake-word.md)")
+            model_name = str(path)
         self.model = oww.Model(wakeword_models=[model_name], inference_framework="onnx")
         self.name = model_name
         self.threshold = threshold

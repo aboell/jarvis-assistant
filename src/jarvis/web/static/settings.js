@@ -165,7 +165,7 @@
     let html = head;
     if (sec.key === "llm" || sec.key.startsWith("llm.") && sec.key !== "llm.claude") {
       html += `<div class="cfg-models"><button class="btn" data-models>CHECK AI MODELS</button>
-        <span class="cfg-help">Asks the AI servers Jarvis is using now (the saved settings) about their models: size, context, memory, tools.</span>
+        <span class="cfg-help">Asks the AI servers ${esc(J.name || "Jarvis")} is using now (the saved settings) about their models: size, context, memory, tools.</span>
         <div class="mi-list" id="cfg-models-out"></div></div>`;
     }
     if (sec.array) {
@@ -307,7 +307,7 @@
       s.value = value;
     }
     changed();
-    flash("Changed in the form. SAVE, then RESTART JARVIS to use it.");
+    flash(`Changed in the form. SAVE, then RESTART ${(J.name || "Jarvis").toUpperCase()} to use it.`);
   }
 
   // ---------------------------------------------------------------- state
@@ -388,7 +388,7 @@
   restartBtn.onclick = async () => {
     if (isDirty() && !confirm("You have unsaved changes. Restart anyway (they'll be lost)?")) return;
     if (!confirm(`Restart ${J.name || "Jarvis"} now? It'll be back in about half a minute, and this page reloads by itself.`)) return;
-    try { await J.api("/api/restart", {}); flash("RESTARTING… this page reloads when Jarvis is back.", "good"); }
+    try { await J.api("/api/restart", {}); flash(`RESTARTING… this page reloads when ${J.name || "Jarvis"} is back.`, "good"); }
     catch (e) { flash(`Couldn't restart (${e.message}).`, "bad"); }
   };
   $("cfg-quit").onclick = async () => {

@@ -280,7 +280,7 @@ class BhyveHome:
                     return f"watering {name} for {minutes} minutes"
 
                 if self.reg is None:
-                    return "NOT DONE: watering needs a spoken yes; ask Jarvis by voice."
+                    return "NOT DONE: watering needs a spoken yes; ask by voice."
                 return confirm_action(self.reg, f"Turn on the {name} sprinklers for {minutes} minutes?", run,
                                       "Okay, sir, no watering.")
         except NeedsSignIn:

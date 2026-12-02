@@ -26,6 +26,7 @@ import httpx
 
 from ..config import PROJECT_ROOT
 from . import ToolRegistry, params
+from ..persona import name as _name
 
 log = logging.getLogger(__name__)
 
@@ -596,7 +597,7 @@ class TripMonitor:
             out += " Traffic is light."
         if far:
             out += f" That's far: say where it is{far}, in case the map search picked the wrong place."
-        return (out + f" Jarvis will speak up if the arrival time changes by {round(self.shift_s / 60)} minutes or "
+        return (out + f" {_name()} will speak up if the arrival time changes by {round(self.shift_s / 60)} minutes or "
                 "more, or something new comes up ahead. Confirm briefly with the ETA.")
 
     def trip_status(self) -> str:

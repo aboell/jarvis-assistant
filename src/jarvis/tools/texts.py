@@ -287,7 +287,7 @@ def register(reg: ToolRegistry, cfg) -> None:
     reg.text_watcher = TextWatcher(link, conf, quiet_hours=str((cfg.raw.get("email") or {}).get(
         "quiet_hours", "22:00-07:00")), focus=getattr(reg, "focus", None), vips=getattr(reg, "vips", None))
     reg.add("read_texts",
-            "The user's text messages (SMS/MMS from their phone, via Phone Link; read-only, Jarvis can't send "
+            "The user's text messages (SMS/MMS from their phone, via Phone Link; read-only, you can't send "
             "texts): 'any new texts?', 'what did Alex text me?', 'read my last text from Mom'. who: a contact "
             "name or number, empty for everyone. hours: how far back (default 24). count: how many (default 10).",
             params({"who": {"type": "string"}, "hours": {"type": "number"}, "count": {"type": "integer"}}),

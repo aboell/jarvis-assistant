@@ -46,7 +46,7 @@
       render();
       if (snap.pending) setTimeout(() => load(false), 3000);   // Jarvis still starting: try again
     } catch (e) {
-      if (snap === null) stamp.textContent = "COULDN'T REACH JARVIS";
+      if (snap === null) stamp.textContent = `COULDN'T REACH ${(J.name || "Jarvis").toUpperCase()}`;
     } finally { loading = false; }
   }
 
@@ -63,7 +63,7 @@
       `<span class="hc-at" data-at="${at}" data-lbl="${lbl}" title="${tip} ${esc(clock(at))}">${lbl} ${ago(at)}</span>`;
     const rows = [];
     if (it.reported) rows.push(span("REPORTED", it.reported, "Last reading from the sensor:"));
-    if (it.at) rows.push(span("CHECKED", it.at, "Jarvis read this status:"));
+    if (it.at) rows.push(span("CHECKED", it.at, `${J.name || "Jarvis"} read this status:`));
     return rows.length ? `<div class="hc-foot">${rows.join("")}</div>` : "";
   }
   const reage = () => document.querySelectorAll("#home-grid .hc-at").forEach((el) => {
@@ -152,7 +152,7 @@
 
   function render() {
     if (!snap) return;
-    if (snap.pending) { grid.innerHTML = `<div class="home-wait">Jarvis is still starting…</div>`; return; }
+    if (snap.pending) { grid.innerHTML = `<div class="home-wait">${esc(J.name || "Jarvis")} is still starting…</div>`; return; }
     const n = snap.network;
     if (n) {
       const ppl = (n.people || []).map((p) => `<span class="hp ${p.home ? "in" : "out"}">${esc(p.name)} ${p.home ? "HOME" : "AWAY"}</span>`).join("");

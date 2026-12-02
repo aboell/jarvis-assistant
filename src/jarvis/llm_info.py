@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 
 import httpx
+from .persona import name as _name
 
 MIN_CONTEXT = 8192
 
@@ -143,11 +144,11 @@ def suggest(described: list[dict], llm: dict) -> None:
                 and int(llm.get("ollama_context") or 0) != int(loaded)):
             out.append({"key": "llm.ollama_context", "value": int(loaded),
                         "reason": f"The server has {model} loaded with {loaded:,} tokens; ollama_context should match "
-                                  "so Jarvis can tell when another job changed it."})
+                                  f"so {_name()} can tell when another job changed it."})
         ctx = loaded or d.get("set_context")
         if server.startswith("Ollama") and d.get("found") and ctx and ctx < WANT_CONTEXT:
             out.append({"action": "grow", "key": prefix + "model", "url": url, "model": model,
-                        "reason": f"{model} has {ctx:,} tokens of context; Jarvis works best with 16k. Make a 16k copy "
+                        "reason": f"{model} has {ctx:,} tokens of context; {_name()} works best with 16k. Make a 16k copy "
                                   "on that Ollama server (shares the model's files) and use it?"})
         d["suggest"] = out
 
@@ -158,10 +159,10 @@ def _advise(out: dict) -> None:
         a.append(f"{out['model']} isn't on this server.")
         return
     if out.get("tools") is False:
-        a.append("This model can't use tools, which Jarvis needs: pick one that can.")
+        a.append(f"This model can't use tools, which {_name()} needs: pick one that can.")
     ctx = (out.get("loaded") or {}).get("context") or out.get("set_context")
     if ctx and ctx < MIN_CONTEXT:
-        a.append(f"It has only {ctx:,} tokens of context; Jarvis needs at least {MIN_CONTEXT:,} (16k is best).")
+        a.append(f"It has only {ctx:,} tokens of context; {_name()} needs at least {MIN_CONTEXT:,} (16k is best).")
     if out.get("loaded") is None and out.get("found"):
         a.append("Not loaded right now: the first question loads it, which takes a moment.")
     others = out.get("others_loaded") or []

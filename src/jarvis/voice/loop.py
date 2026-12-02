@@ -469,7 +469,7 @@ def _session(cfg, wake: bool, ui, stop: threading.Event, ctl=None, hub=None) -> 
     if ctl is None or ctl.speak_replies:
         speak(greeting)
 
-    pretty = v.wake_word.replace("_", " ")
+    from ..persona import WAKE as pretty      # what to say ("Hey Jarvis", or a custom wake word's phrase)
     try:
         if ctl is not None:
             # ---- web-controlled loop: typed messages, talk button, mic switch, wake word

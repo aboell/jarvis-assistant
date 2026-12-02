@@ -27,6 +27,7 @@ from typing import Any
 from urllib.parse import quote, unquote
 
 from .config import DEFAULT_CONFIG, EXAMPLE_CONFIG, PROJECT_ROOT, ConfigError, load_config
+from .persona import name as _name
 
 log = logging.getLogger(__name__)
 BACKUPS = PROJECT_ROOT / "data" / "config_backups"
@@ -705,7 +706,7 @@ def _commit(new_text: str, old_text: str, exists: bool) -> dict:
         raise
     except Exception as e:  # noqa: BLE001
         tmp.unlink(missing_ok=True)
-        raise ConfigError(f"Jarvis couldn't load that: {e}") from None
+        raise ConfigError(f"{_name()} couldn't load that: {e}") from None
     backup = None
     if exists:
         BACKUPS.mkdir(parents=True, exist_ok=True)
@@ -716,4 +717,4 @@ def _commit(new_text: str, old_text: str, exists: bool) -> dict:
     os.replace(tmp, DEFAULT_CONFIG)
     log.info("config.toml saved from the HUD%s", f" (previous copy: {backup.name})" if backup else "")
     return {"ok": True, "changed": True, "backup": backup.name if backup else None,
-            "message": "Saved. Restart Jarvis to use the new settings."}
+            "message": f"Saved. Restart {_name()} to use the new settings."}

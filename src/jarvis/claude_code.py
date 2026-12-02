@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Callable
 
 from .config import PROJECT_ROOT
+from .persona import name as _name
 
 log = logging.getLogger(__name__)
 WORK_DIR = PROJECT_ROOT / "data" / "claude-cwd"   # neutral cwd: no project CLAUDE.md
@@ -76,7 +77,7 @@ class ToolBridge:
                                         is_error=result.startswith("Error"))
 
         server = Server("jarvis", version="1", on_list_tools=list_tools, on_call_tool=call_tool,
-                        instructions="Tools of the user's Jarvis desktop assistant.")
+                        instructions="Tools of the user's desktop assistant.")
         inner = server.streamable_http_app(stateless_http=True, json_response=True)
         token = self.token
 
@@ -158,10 +159,10 @@ def transcript_lines(history: list[dict]) -> list[str]:
             lines.append(f"User: {content}")
         elif role == "assistant":
             if content:
-                lines.append(f"Jarvis: {content}")
+                lines.append(f"{_name()}: {content}")
             for tc in m.get("tool_calls") or []:
                 fn = tc.get("function", {})
-                lines.append(f"(Jarvis used tool {fn.get('name')} with {fn.get('arguments')})")
+                lines.append(f"({_name()} used tool {fn.get('name')} with {fn.get('arguments')})")
         elif role == "tool" and content:
             lines.append(f"(tool result: {content[:400]})")
     return lines

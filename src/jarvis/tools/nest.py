@@ -26,6 +26,7 @@ import urllib.parse
 import urllib.request
 
 from ..config import PROJECT_ROOT
+from ..persona import name as _name
 
 log = logging.getLogger(__name__)
 TOKEN_FILE = PROJECT_ROOT / "data" / "home" / "nest_token.json"
@@ -252,7 +253,7 @@ def _auth() -> None:
             self.send_header("Content-Type", "text/html")
             self.end_headers()
             ok = "code" in got
-            self.wfile.write(("<h2>Jarvis: " + ("Signed in. You can close this tab." if ok else
+            self.wfile.write((f"<h2>{_name()}: " + ("Signed in. You can close this tab." if ok else
                               "Sign-in didn't complete: " + got.get("error", "no code")) + "</h2>").encode())
 
         def log_message(self, *a):

@@ -155,6 +155,15 @@ cd G:\Git\jarvis
 Or double-click **Start-Jarvis.cmd** (hands-free + status orb). Right-click the
 orb to quit; drag it to move it. Say "goodbye" to end a voice session.
 
+**Its name and wake word.** `[assistant] name` (or SETUP) renames the assistant: it introduces
+itself by that name, and the HUD (title, buttons, hints) and its own messages use it. Internal names
+stay "Jarvis" (the project, files, settings keys, `Start-Jarvis.cmd`). The **wake word doesn't change
+with the name**: the wake-word engine has three built-in phrases ("Hey Jarvis", "Alexa", "Hey
+Mycroft"), so a renamed assistant still answers to "Hey Jarvis" until you train a model for its new
+name. [docs/wake-word.md](docs/wake-word.md) explains how (a browser notebook, about an hour, mostly
+waiting) and how to use it (`[voice] wake_word = "models/wakeword/hey_friday.onnx"`); the HUD always
+shows the phrase that actually works.
+
 **Personality and self-settings.** Jarvis has a dry, sarcastic wit scaled by
 `assistant.humor` (0 = strictly professional, 6 = default, 10 = maximum sass);
 the answer always comes first, and jokes are dropped for serious or sensitive
