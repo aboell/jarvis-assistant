@@ -332,6 +332,9 @@
       if (b.dataset.mode === "chatgpt") b.hidden = !settings.chatgpt_available;    // shown only when enabled
       if (b.dataset.mode === "remote_jarvis") b.hidden = !settings.remote_jarvis_available;
     });
+    // more options than fit in one row: split them evenly over two rows
+    const seg = $("mode-seg"), shown = [...seg.querySelectorAll("button")].filter((b) => !b.hidden).length;
+    seg.style.setProperty("--cols", String(shown <= 4 ? shown : Math.ceil(shown / 2)));
     const ORDER_NAME = { local: "YOUR MODELS", claude: "CLAUDE", chatgpt: "CHATGPT", remote_jarvis: "REMOTE JARVIS" };
     const order = settings.order || ["local"];
     $("auto-order").textContent = order.length > 1 ? `AUTO ORDER: ${order.map((t) => ORDER_NAME[t] || t).join(" → ")}` : "";

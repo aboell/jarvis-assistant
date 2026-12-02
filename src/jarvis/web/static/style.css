@@ -809,3 +809,10 @@ select.cfg-in { width: auto; }
   .ha-how { text-align: left; max-width: none; }
 }
 .ha-hint { color: var(--amber); line-height: 1.6; }
+
+/* the AI selector: up to 4 options in one row, more over two rows (app.js sets --cols) */
+#mode-seg { grid-auto-flow: row; grid-auto-columns: unset; grid-template-columns: repeat(var(--cols, 4), 1fr); }
+#mode-seg button + button { border-left: 0; }
+#mode-seg button { box-shadow: -1px -1px 0 var(--line); }
+#mode-seg button.on { box-shadow: -1px -1px 0 var(--line), inset 0 -2px 0 var(--cyan); }
+#mode-seg button { letter-spacing: .14em; line-height: 1.25; }
