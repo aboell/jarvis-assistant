@@ -21,6 +21,8 @@ import uuid
 
 from ..config import PROJECT_ROOT
 from ..persona import name as _name
+import re
+from .home_brands import HomeBrand
 
 log = logging.getLogger(__name__)
 CLIENT_ID_FILE = PROJECT_ROOT / "data" / "home" / "lg_client_id"
@@ -148,3 +150,33 @@ class LG:
                 time.sleep(POLL_RUNNING if busy else POLL_IDLE)
 
         threading.Thread(target=run, name="lg-watch", daemon=True).start()
+
+
+# ---------------------------------------------------------------- the brand (tools/home_brands.py)
+LAUNDRY_RX = re.compile(r"\b(laundry|washer|dryer|washing machine|wash cycle|dry cycle)\b", re.I)
+
+
+def laundry_question(text: str) -> str | None:
+    """'Is the laundry done?': read the washer and dryer before the model answers."""
+    if not LAUNDRY_RX.search(text):
+        return None
+    m = re.search(r"\b(washer|washing machine|dryer)\b", text, re.I)
+    return ("dryer" if "dry" in m.group(1).lower() else "washer") if m else "laundry"
+
+
+BRAND = HomeBrand(
+    key="lg",
+    title="LG ThinQ appliances",
+    summary='washer, dryer and more: status, time left, "has finished"',
+    setup="a Personal Access Token from connect-pat.lgthinq.com in SETTINGS > home > lg",
+    needs="token",
+    connect=lambda conf, ctx: LG(conf, ctx.loop),
+    kinds={"washer": {"washer", "washing", "laundry", "wash"}, "dryer": {"dryer", "laundry", "drying"}},
+    groups={"washer": "appliances", "dryer": "appliances", "styler": "appliances", "fridge": "appliances",
+            "oven": "appliances"},
+    prompt="LG APPLIANCES (status and time left only; 'is the laundry done?' = status of the washer and dryer): "
+           "{names}.",
+    commands=[("Is the laundry done?", "LG washer and dryer: stage and time left; {name} also says when a cycle ends")],
+    read_first=laundry_question,
+    alert="laundry",
+)

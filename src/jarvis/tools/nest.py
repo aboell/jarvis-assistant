@@ -27,6 +27,7 @@ import urllib.request
 
 from ..config import PROJECT_ROOT
 from ..persona import name as _name
+from .home_brands import HomeBrand
 
 log = logging.getLogger(__name__)
 TOKEN_FILE = PROJECT_ROOT / "data" / "home" / "nest_token.json"
@@ -168,6 +169,8 @@ class Nest:
         return round(f_to_c(v), 2) if self.fahrenheit else v
 
     def act(self, dev, action: str, value: str) -> str:
+        if action in ("heat", "cool", "heat-cool", "heatcool", "auto"):     # "home(thermostat, heat)"
+            action, value = "mode", action
         v = (value or "").lower()
         if action == "status":
             return self.status(dev)
@@ -273,6 +276,29 @@ def _auth() -> None:
     print("Signed in. Thermostats found:")
     for d in nest.load():
         print(" -", d.name, ":", nest.status(d))
+
+
+# ---------------------------------------------------------------- the brand (tools/home_brands.py)
+THERMO_RX = re.compile(r"\b(thermostat|(?:temperature|temp|humidity)\s+(?:is it\s+)?(?:inside|indoors|in (?:the|my|our) "
+                       r"(?:house|home|hallway))|(?:inside|indoor|house|home) (?:temperature|temp|humidity)|how (?:warm|cold|"
+                       r"hot|humid) is it (?:inside|in here|in the house|at home)|(?:is|are) the (?:heat|heater|furnace|ac|air "
+                       r"conditioning|air conditioner) (?:on|running|going)|heat(?:ing)? (?:set|on)\b)", re.I)
+
+BRAND = HomeBrand(
+    key="nest",
+    title="Google Nest thermostat",
+    summary="temperature, setpoint, mode",
+    setup="a Device Access project (one-time $5) in SETTINGS > home > nest, then python -m jarvis.tools.nest auth",
+    needs="project_id",
+    connect=lambda conf, ctx: Nest(conf),
+    kinds={"thermostat": {"thermostat", "temperature", "heat", "heating", "furnace", "cooling", "ac", "hvac"}},
+    groups={"thermostat": "climate"},
+    prompt="THERMOSTAT: {names} (action status; level with value = a temperature or 'up 2'/'down'; mode "
+           "heat/cool/heat-cool/off; eco on/off; fan with minutes or off).",
+    commands=[("What's the temperature inside?",
+               "The Nest: “set the heat to 70”, “turn it down 2 degrees”, “eco mode”, “run the fan for 15 minutes”")],
+    read_first=lambda text: "thermostat" if THERMO_RX.search(text) else None,
+)
 
 
 if __name__ == "__main__":

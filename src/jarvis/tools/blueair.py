@@ -25,6 +25,7 @@ import sys
 import time
 
 from ..config import PROJECT_ROOT
+from .home_brands import HomeBrand
 
 log = logging.getLogger(__name__)
 SESSION_FILE = PROJECT_ROOT / "data" / "home" / "blueair_session.json"
@@ -287,6 +288,22 @@ def _auth() -> None:
     if not devices:
         print("  No devices on this account in the newer (AWS) Blueair cloud. Older Classic / Sense models use a",
               "different API; tell the developer the model name.")
+
+
+# ---------------------------------------------------------------- the brand (tools/home_brands.py)
+BRAND = HomeBrand(
+    key="blueair",
+    title="Blueair air purifiers",
+    summary="air quality, filter, fan speed",
+    setup="python -m jarvis.tools.blueair auth",
+    connect=lambda conf, ctx: BlueairHome(conf, ctx.loop),
+    kinds={"purifier": {"purifier", "purifiers", "blueair", "air"}},
+    groups={"purifier": "climate"},
+    prompt="AIR PURIFIERS (Blueair): {names} (status = on/off, mode, air quality PM2.5, filter used | on | off | "
+           "mode with value auto/night/manual | fan with value low/medium/high, 0-100 or up/down).",
+    commands=[("How's the air?", "Blueair purifiers: air quality and filter; “turn on the air purifier”, "
+                                 "“purifier night mode”, “purifier fan to high”")],
+)
 
 
 if __name__ == "__main__":

@@ -27,6 +27,8 @@ import threading
 import time
 
 from ..config import PROJECT_ROOT
+import re
+from .home_brands import HomeBrand
 
 log = logging.getLogger(__name__)
 CREDS_FILE = PROJECT_ROOT / "data" / "home" / "chargepoint.json"
@@ -176,6 +178,26 @@ def _auth() -> None:
     CREDS_FILE.parent.mkdir(parents=True, exist_ok=True)
     CREDS_FILE.write_text(json.dumps({"username": username, "coulomb_token": token}))
     print("Signed in to ChargePoint. Session saved in", CREDS_FILE)
+
+
+# ---------------------------------------------------------------- the brand (tools/home_brands.py)
+CHARGE_RX = re.compile(r"\b(?:is|are|has|how)\b.*\b(?:car|ev|tesla|vehicle)\b.*\b(?:charg\w*|plugged)\b|"
+                       r"\b(?:charger|chargepoint)\b", re.I)
+
+BRAND = HomeBrand(
+    key="chargepoint",
+    title="ChargePoint home charger",
+    summary="charging status, start/stop",
+    setup="python -m jarvis.tools.chargepoint auth",
+    connect=lambda conf, ctx: ChargePointHome(conf, ctx.loop),
+    kinds={"charger": {"charger", "charging", "chargepoint", "ev"}},
+    groups={"charger": "car"},
+    prompt="EV CHARGER: {names} (status = plugged in / charging / kWh and miles added | start | stop).",
+    commands=[("Is the car charging?", "ChargePoint: kWh and miles added; “start charging the car”, “stop charging”")],
+    read_first=lambda text: "car charger" if CHARGE_RX.search(text) and not re.search(r"\b(start|stop)\b", text, re.I)
+    else None,
+    alert="car",
+)
 
 
 if __name__ == "__main__":

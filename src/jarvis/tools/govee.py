@@ -30,6 +30,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+from .home_brands import HomeBrand
 
 log = logging.getLogger(__name__)
 BASE = "https://openapi.api.govee.com/router/api/v1"
@@ -250,6 +251,15 @@ class Govee:
         self.current[dev.ref[1]] = f"music mode {pick['name']}"
         return f"music mode {pick['name']} (it listens with the lights' own microphone)"
 
+    def card(self, dev) -> dict:
+        """The HOME card: a double-width card with scene / pattern buttons."""
+        try:
+            p = self.presets(dev)
+        except Exception:
+            log.debug("govee presets failed", exc_info=True)
+            return {}
+        return {"presets": p, "wide": any(p.values())}
+
     def presets(self, dev) -> dict:
         """The buttons for the light's HOME card: scenes that exist on it, patterns, colors, music styles."""
         caps = dev.ref[2]
@@ -380,6 +390,27 @@ def color_name(rgb: int) -> str:
         if val == rgb:
             return name
     return f"color #{rgb:06x}"
+
+
+# ---------------------------------------------------------------- the brand (tools/home_brands.py)
+BRAND = HomeBrand(
+    key="govee",
+    title="Govee lights and plugs",
+    summary="on/off, brightness, color",
+    setup="an API key from the Govee Home app (Profile > Settings > Apply for API Key)",
+    needs="api_key",
+    connect=lambda conf, ctx: Govee(conf),
+    kinds={"govee": {"govee"}},
+    groups={"govee": "appliances"},
+    prompt="GOVEE (also called 'the Govee lights'): {devices} (status | on | off | level 1-100 or up/down | color "
+           "with value = a color name, #hex, or warm/neutral/cool white | scene with value = a scene name, e.g. "
+           "Christmas, Thanksgiving, Go Team | pattern with value = colors along the light, e.g. 'red and green', "
+           "'red white and blue', or a theme like christmas/halloween | music with value = a style or empty).",
+    commands=[("Set the Govee lights to Christmas",
+               "Govee scenes, DIY scenes and patterns: “Govee lights Go Team”, “outdoor lights red white and blue”, "
+               "“Govee lights music mode”, “make the Govee lights warm white”")],
+    scenes=True,
+)
 
 
 if __name__ == "__main__":                       # list what the key can see (no device is changed)

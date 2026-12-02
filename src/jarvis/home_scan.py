@@ -377,29 +377,22 @@ def add(devices: list[dict]) -> dict:
 
 
 # ---------------------------------------------------------------- cloud accounts
-ACCOUNTS = [
-    ("lg", "LG ThinQ appliances", "washer, dryer and more: status, time left, \"has finished\"",
-     "a Personal Access Token from connect-pat.lgthinq.com in SETTINGS > home > lg", "token"),
-    ("ge", "GE appliances (SmartHQ)", "dishwasher and more, read-only", "python -m jarvis.tools.ge auth", None),
-    ("nest", "Google Nest thermostat", "temperature, setpoint, mode",
-     "a Device Access project (one-time $5) in SETTINGS > home > nest, then python -m jarvis.tools.nest auth", "project_id"),
-    ("ring", "Ring cameras and doorbells", "status, snapshots, motion alerts", "python -m jarvis.tools.ring auth", None),
-    ("meross", "Meross smart plugs", "on/off, power use", "python -m jarvis.tools.meross auth", None),
-    ("govee", "Govee lights and plugs", "on/off, brightness, color",
-     "an API key from the Govee Home app (Profile > Settings > Apply for API Key)", "api_key"),
-    ("blueair", "Blueair air purifiers", "air quality, filter, fan speed", "python -m jarvis.tools.blueair auth", None),
-    ("bhyve", "Orbit B-hyve sprinklers", "schedule, rain delay, water a zone", "python -m jarvis.tools.bhyve auth", None),
-    ("chargepoint", "ChargePoint home charger", "charging status, start/stop", "python -m jarvis.tools.chargepoint auth", None),
-    ("mocreo", "MOCREO sensors", "temperature and leak sensors over local MQTT",
-     "the hub in Hybrid Mode and an MQTT broker, in SETTINGS > home > mocreo", "mqtt_host"),
+# besides the home brands (tools/home_brands.py), which list themselves
+OTHER_ACCOUNTS = [
     ("fortigate", "FortiGate firewall", "internet status, who's home, new devices",
      "a read-only REST API admin token in SETTINGS > home > fortigate", "token"),
 ]
 
 
+def account_list() -> list[tuple]:
+    from .tools import home_brands
+
+    return [(b.key, b.title, b.summary, b.setup, b.needs or None) for b in home_brands.brands()] + OTHER_ACCOUNTS
+
+
 def accounts(home_cfg: dict) -> list[dict]:
     out = []
-    for key, title, what, how, needs in ACCOUNTS:
+    for key, title, what, how, needs in account_list():
         conf = home_cfg.get(key)
         on = isinstance(conf, dict) and conf.get("enabled", True) is not False and (not needs or bool(conf.get(needs)))
         out.append({"key": key, "title": title, "what": what, "how": how, "configured": bool(on),

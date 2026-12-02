@@ -205,6 +205,14 @@ class WebServer:
         wake = persona.WAKE
         # the page's own globals (a JS string literal), then the visible text (HTML-escaped)
         page = page.replace('"__JARVIS_NAME__"', json.dumps(name)).replace('"__JARVIS_WAKE__"', json.dumps(wake))
+        try:                                   # the commands list's examples for the home brands that are set up
+            from ..tools import home_brands
+
+            cmds = home_brands.commands((getattr(self.cfg, "raw", None) or {}).get("home") or {}, name)
+        except Exception:
+            log.exception("home brand commands")
+            cmds = []
+        page = page.replace('"__JARVIS_HOME_CMDS__"', json.dumps(cmds).replace("</", "<\\/"))
         for key, value in (("__JARVIS_NAME_UP__", name.upper()), ("__JARVIS_NAME__", name),
                            ("__JARVIS_WAKE_UP__", wake.upper()), ("__JARVIS_WAKE__", wake)):
             page = page.replace(key, _html.escape(value))

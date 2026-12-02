@@ -21,6 +21,7 @@ import logging
 import sys
 
 from ..config import PROJECT_ROOT
+from .home_brands import HomeBrand
 
 log = logging.getLogger(__name__)
 CREDS_FILE = PROJECT_ROOT / "data" / "home" / "meross_creds.json"
@@ -126,6 +127,20 @@ def _auth() -> None:
 
     asyncio.run(go())
     print("Signed in to Meross. Session saved in", CREDS_FILE)
+
+
+# ---------------------------------------------------------------- the brand (tools/home_brands.py)
+BRAND = HomeBrand(
+    key="meross",
+    title="Meross smart plugs",
+    summary="on/off, power use",
+    setup="python -m jarvis.tools.meross auth",
+    connect=lambda conf, ctx: Meross(conf, ctx.loop),
+    kinds={"plug": {"plug", "plugs", "outlet", "outlets", "socket", "meross"}},
+    groups={"plug": "plugs"},
+    prompt="SMART PLUGS: {names} (status incl. watts | on | off).",
+    commands=[("Turn on the bug zapper", "Meross plugs by name: “turn off the porch lights plug”")],
+)
 
 
 if __name__ == "__main__":

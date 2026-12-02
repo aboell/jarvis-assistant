@@ -23,6 +23,7 @@ import time
 
 from ..config import PROJECT_ROOT
 from ..persona import name as _name
+from .home_brands import HomeBrand
 
 log = logging.getLogger(__name__)
 logging.getLogger("gehomesdk").setLevel(logging.ERROR)
@@ -306,6 +307,33 @@ def _auth() -> None:
     CREDS_FILE.parent.mkdir(parents=True, exist_ok=True)
     CREDS_FILE.write_text(json.dumps({"username": username, "region": region, "refresh_token": rt}))
     print("Signed in to SmartHQ. Token saved in", CREDS_FILE)
+
+
+# ---------------------------------------------------------------- the brand (tools/home_brands.py)
+def dishwasher_question(text: str) -> str | None:
+    if re.search(r"\b(dishwasher|dishes)\b", text, re.I) and not re.search(r"\b(start|run|stop)\b", text, re.I):
+        return "dishwasher"
+    return None
+
+
+BRAND = HomeBrand(
+    key="ge",
+    title="GE appliances (SmartHQ)",
+    summary="dishwasher and more, read-only",
+    setup="python -m jarvis.tools.ge auth",
+    connect=lambda conf, ctx: GeHome(conf, ctx.loop),
+    kinds={"dishwasher": {"dishwasher", "dishes"},
+           "ge": {"oven", "fridge", "refrigerator", "freezer", "microwave", "range", "stove", "cooktop", "ge",
+                  "appliance", "dishwasher"}},
+    groups={"dishwasher": "appliances", "ge": "appliances"},
+    prompt=lambda ge: ("GE APPLIANCES (status = running / stage / time left / finished / door / rinse aid; the "
+                       "dishwasher also takes start | pause | cancel. Starting needs someone to have closed the door "
+                       "and pressed Remote Enable on the dishwasher; if not, say so. Other GE appliances are status "
+                       "only): " + ", ".join(d.name for d in ge.devices) + "."),
+    commands=[("Are the dishes clean?", "The GE dishwasher; announced when it finishes")],
+    read_first=dishwasher_question,
+    alert="dishwasher",
+)
 
 
 if __name__ == "__main__":

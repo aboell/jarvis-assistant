@@ -539,17 +539,29 @@ Cloud-connected appliances, configured in their own sections under `[home]`:
 | `[home.nest]` | Nest thermostat: temperature, setpoint, mode, eco, fan | Google Device Access project + `python -m jarvis.tools.nest auth` |
 | `[home.ring]` | Ring cameras: status, battery, motion history, snapshots, motion detection, siren (asks first), real-time motion announcements | `python -m jarvis.tools.ring auth` (unofficial API; only a refresh token is stored) |
 
-| `[home.mocreo]` | MOCREO sensors, read locally: the hub runs in Hybrid Mode and publishes to the Mosquitto broker on the docker VM (`/docker-compose/mosquitto`), Jarvis subscribes read-only. Temperature / leaks, named in `[home.mocreo.names]`; alerts for leaks, per-sensor limits (`[home.mocreo.limits]`) and sensors that go quiet | MQTT user `jarvis` (password in `config.toml`); the hub's own MQTT login is in `data/home/mocreo_hub_mqtt.json` |
+| `[home.mocreo]` | MOCREO sensors, read locally: the hub runs in Hybrid Mode and publishes to an MQTT broker you run (Mosquitto, for example), and Jarvis subscribes read-only. Temperature / leaks, named in `[home.mocreo.names]`; alerts for leaks, per-sensor limits (`[home.mocreo.limits]`) and sensors that go quiet | An MQTT user for Jarvis on the broker (`mqtt_host`, `mqtt_user`, `mqtt_password` in `config.toml`) |
 | `[home.ge]` | GE appliances via SmartHQ, live connection: the dishwasher's state, wash stage, time left, door, rinse aid, "the dishwasher has finished"; the dishwasher can also be started, paused or cancelled (GE's remote start: someone must close the door and press Remote Enable on it first, so it can't start open or empty). Other GE appliances are read-only | `python -m jarvis.tools.ge auth` (handles the emailed code; only a refresh token is stored) |
 | `[home.chargepoint]` | ChargePoint home charger: plugged in / charging, kW, kWh and miles added, start / stop, "the car has finished charging" | `python -m jarvis.tools.chargepoint auth` (password, or the browser's `auth-session` cookie if the bot check blocks it) |
 | `[home.meross]` | Meross smart plugs: on/off, power in watts (metering models), by their names in the Meross app | `python -m jarvis.tools.meross auth` (only the session token is stored) |
 | `[home.govee]` | Govee lights and plugs: on/off, brightness, color and white temperature, scenes (Govee's, your DIY scenes and snapshots), multi-colour patterns across the light's sections, music mode; a double-width HOME card with preset buttons (`[home.govee.presets]`); "the Govee lights" when there is one | `api_key` from Govee Home: Profile > Settings > Apply for API Key; check with `python -m jarvis.tools.govee` |
 | `[home.blueair]` | Blueair air purifiers: air quality (PM2.5), filter use, on/off, auto / night mode, fan speed | `python -m jarvis.tools.blueair auth` (only the session is stored, not the password) |
-| `[home.dogwatch]` | DogWatch SmartFence transmitter: online on the network and checking in with DogWatch (via Pi-hole's query log); spoken alert when it drops | optional `pihole_password` (a Pi-hole app password); FortiGate policy "Jarvis to DogWatch fence" (HTTP) |
+| `[home.dogwatch]` | DogWatch SmartFence transmitter: online on the network and checking in with DogWatch (via Pi-hole's query log); spoken alert when it drops | optional `pihole_password` (a Pi-hole app password); if Jarvis and the fence are on different networks, allow HTTP from Jarvis's PC to the transmitter |
 | `[home.bhyve]` | B-hyve sprinkler timer: schedule on/off, watering now (zone, time left), rain delay, next and last watering; water a zone (asks first), stop, set/cancel a rain delay; "the sprinklers have finished" | `python -m jarvis.tools.bhyve auth` (only the session token is stored) |
 | `[home.fortigate]` | The FortiGate (read-only `network` tool): "is the internet up?", bandwidth in use, "who's home?" / "is Sam home?" (phones on the Wi-Fi, from `[home.fortigate.people]`), and an announcement when a never-seen device joins | A REST API admin with a read-only profile, trusted host = this PC |
 
 Questions about the thermostat, the laundry, the internet or who's home read the device before the model answers.
+
+**Adding a manufacturer.** Each brand above is one file in `src/jarvis/tools/`. It ends in a `BRAND`
+declaration that sets:
+- how to connect;
+- the words for its devices and their HOME group;
+- what the model is told;
+- the example voice commands on the HUD;
+- its alerts.
+
+Nothing else names a brand, so anyone with devices to test can add one. [docs/adding-a-home-brand.md](docs/adding-a-home-brand.md)
+walks through it, starting from [docs/home-brand-template.py](docs/home-brand-template.py). To try a brand
+on its own, read-only, run `python -m jarvis.tools.home_brands check <brand>`.
 
 **Adding devices.** HOME > **+ ADD DEVICES** finds devices and writes them into `[[home.devices]]` for
 you. SCAN THIS NETWORK listens a few seconds for devices announcing themselves (mDNS and SSDP, as Google

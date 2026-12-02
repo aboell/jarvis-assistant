@@ -31,6 +31,7 @@ import time
 
 log = logging.getLogger(__name__)
 from ..config import PROJECT_ROOT  # noqa: E402
+from .home_brands import HomeBrand
 LATEST_FILE = PROJECT_ROOT / "data" / "home" / "mocreo_latest.json"
 SILENT_MINUTES = 45            # no report for this long -> "sensor has gone quiet"
 CHECK = 120
@@ -152,6 +153,11 @@ class Mocreo:
             bits.append(f"last report {int(age)} min ago")
         return ", ".join(bits) or "reporting"
 
+    def card(self, dev) -> dict:
+        """The HOME card: when the sensor's last reading arrived (sensors push readings)."""
+        reported = self.reported_at(dev)
+        return {"reported": reported} if reported else {}
+
     def reported_at(self, dev) -> float | None:
         """When the sensor's last reading arrived (epoch seconds)."""
         with self._lock:
@@ -218,3 +224,21 @@ class Mocreo:
                 time.sleep(CHECK)
 
         threading.Thread(target=silent_check, name="mocreo-silent", daemon=True).start()
+
+
+# ---------------------------------------------------------------- the brand (tools/home_brands.py)
+BRAND = HomeBrand(
+    key="mocreo",
+    title="MOCREO sensors",
+    summary="temperature and leak sensors over local MQTT",
+    setup="the hub in Hybrid Mode and an MQTT broker, in SETTINGS > home > mocreo",
+    needs="mqtt_host",
+    connect=lambda conf, ctx: Mocreo(conf),
+    kinds={"sensor": {"sensor", "sensors", "leak", "leaks", "mocreo"}},
+    groups={"sensor": "climate"},
+    prompt="SENSORS (MOCREO, read-only; status = temperature / leak; device 'sensors' = all): {names}.",
+    commands=[("What do the sensors say?", "MOCREO sensors; you'll hear about leaks and out-of-range temperatures")],
+    read_first=lambda text: "sensors" if re.search(r"\b(sensors?|leaks?|leaking|water on the floor|mocreo)\b", text,
+                                                   re.I) else None,
+    alert="sensor",
+)

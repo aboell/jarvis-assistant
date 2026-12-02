@@ -29,6 +29,7 @@ import urllib.error
 import urllib.request
 
 from ..config import PROJECT_ROOT
+from .home_brands import HomeBrand
 
 log = logging.getLogger(__name__)
 API = "https://api.orbitbhyve.com"
@@ -328,6 +329,46 @@ def _auth() -> None:
     print("Signed in to B-hyve. Session saved in", SESSION_FILE)
     for d in devices:
         print(f"  {d.get('name')}  ({d.get('type')}, {len(d.get('zones') or [])} zones)")
+
+
+# ---------------------------------------------------------------- the brand (tools/home_brands.py)
+def _start(bhyve: BhyveHome, ctx) -> None:
+    bhyve.reg = ctx.reg                # watering asks for a spoken yes
+    if bhyve.signed_in():              # "the sprinklers have finished watering"
+        bhyve.watch(ctx.say)
+
+
+def _prompt(bhyve: BhyveHome) -> str:
+    return ("SPRINKLERS (B-hyve): " + ", ".join(d.name for d in bhyve.devices) + " with zones "
+            + ", ".join(z for d in bhyve.devices for z in bhyve.zones(d.ref).values())
+            + " (status = schedule, watering now, rain delay, next and last watering | water with value = zone "
+            "and minutes, e.g. 'Patio 10' - it asks for a yes | stop | rain_delay with value = hours, '2 days' "
+            "or 'cancel').")
+
+
+def sprinkler_question(text: str) -> str | None:
+    if re.search(r"\b(sprinklers?|irrigation|watering|watered|lawn|b-?hyve)\b", text, re.I) and not re.search(
+            r"\b(start|stop|turn|delay|cancel)\b", text, re.I):
+        return "sprinklers"
+    return None
+
+
+BRAND = HomeBrand(
+    key="bhyve",
+    title="Orbit B-hyve sprinklers",
+    summary="schedule, rain delay, water a zone",
+    setup="python -m jarvis.tools.bhyve auth",
+    connect=lambda conf, ctx: BhyveHome(conf, ctx.loop),
+    kinds={"sprinkler": {"sprinkler", "sprinklers", "irrigation", "bhyve", "lawn", "watering"}},
+    groups={"sprinkler": "yard"},
+    prompt=_prompt,
+    commands=[("When do the sprinklers run next?",
+               "B-hyve: schedule, rain delay, last watering; “water the patio for 10 minutes” (asks first), "
+               "“stop the sprinklers”, “rain delay the sprinklers 2 days”")],
+    read_first=sprinkler_question,
+    alert="sprinkler",
+    start=_start,
+)
 
 
 if __name__ == "__main__":

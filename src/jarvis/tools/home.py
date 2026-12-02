@@ -1,5 +1,6 @@
 """Home devices on the local network: Roku TVs, Google speakers (Cast), Google TVs, the Bose soundbar,
-Lutron lights/shades/fans and the printer.
+Lutron lights/shades/fans and the printer; plus every manufacturer in tools/home_brands.py (each brand's
+module declares its own words, instructions, alerts and HUD examples, so nothing here names a brand).
 
 One tool, `home(device, action, value)`, keeps the prompt small. Devices come from [home] in config.toml;
 Lutron's lights are read from the bridge once it is paired. Pairing (one time, needs the user):
@@ -29,7 +30,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
 from ..config import PROJECT_ROOT
-from . import ToolRegistry, params
+from . import ToolRegistry, home_brands, params
 from ..persona import name as _name
 
 log = logging.getLogger(__name__)
@@ -135,21 +136,9 @@ KIND_WORDS = {"roku": {"tv", "tvs", "television", "roku", "rokus"},
               "light": {"light", "lights", "lamp", "lamps", "dimmer"},
               "switch": {"light", "lights", "switch", "switches", "lamp"},
               "shade": {"shade", "shades", "blind", "blinds"},
-              "fan": {"fan", "fans"},
-              "washer": {"washer", "washing", "laundry", "wash"},
-              "dryer": {"dryer", "laundry", "drying"},
-              "dishwasher": {"dishwasher", "dishes"},
-              "thermostat": {"thermostat", "temperature", "heat", "heating", "furnace", "cooling", "ac", "hvac"},
-              "camera": {"camera", "cameras", "cam", "cams", "ring"},
-              "plug": {"plug", "plugs", "outlet", "outlets", "socket", "meross"},
-              "charger": {"charger", "charging", "chargepoint", "ev"},
-              "ge": {"oven", "fridge", "refrigerator", "freezer", "microwave", "range", "stove", "cooktop", "ge",
-                     "appliance", "dishwasher"},
-              "sensor": {"sensor", "sensors", "leak", "leaks", "mocreo"},
-              "govee": {"govee"},
-              "purifier": {"purifier", "purifiers", "blueair", "air"},
-              "fence": {"fence", "dogwatch", "smartfence", "collar"},
-              "sprinkler": {"sprinkler", "sprinklers", "irrigation", "bhyve", "lawn", "watering"}}
+              "fan": {"fan", "fans"}}
+for _kind, _words in home_brands.kind_words().items():      # each brand's own words ("sprinklers", "purifier")
+    KIND_WORDS.setdefault(_kind, set()).update(_words)
 FILLER = {"the", "a", "my", "in", "on", "of", "all", "every", "everything", "please", "s", "both"}
 
 
@@ -741,6 +730,8 @@ def _lutron_types(domain: str) -> set[str]:
 # ---------------------------------------------------------------- the house
 class Home:
     def __init__(self, cfg_home: dict, announce=None):
+        self.drivers: dict[str, object] = {}       # brand key -> driver (tools/home_brands.py)
+        self._loaded: dict[str, float] = {}        # brand key -> when its device list was last read
         self.loop = Loop()
         self.announce = announce
         self.devices: list[Device] = []
@@ -752,80 +743,13 @@ class Home:
                 continue
             self.devices.append(Device(d["name"], kind, d.get("host", ""), list(d.get("aliases", []))))
         self._lutron_loaded = 0.0
-        self.lg = None
-        if (cfg_home.get("lg") or {}).get("token"):
-            from .lg import LG
-
-            self.lg = LG(cfg_home["lg"], self.loop)
-        self._lg_loaded = 0.0
-        self.nest = None
-        if (cfg_home.get("nest") or {}).get("project_id"):
-            from .nest import Nest
-
-            self.nest = Nest(cfg_home["nest"])
-        self._nest_loaded = 0.0
-        self.ring = None
-        rc = cfg_home.get("ring") or {}
-        if rc.get("enabled", True) and "ring" in cfg_home:
-            from .ring import Ring
-
-            self.ring = Ring(rc, self.loop, announce)
-        self._ring_loaded = 0.0
-        self.meross = None
-        mc = cfg_home.get("meross") or {}
-        if "meross" in cfg_home and mc.get("enabled", True):
-            from .meross import Meross
-
-            self.meross = Meross(mc, self.loop)
-        self._meross_loaded = 0.0
-        self.chargepoint = None
-        cc = cfg_home.get("chargepoint") or {}
-        if "chargepoint" in cfg_home and cc.get("enabled", True):
-            from .chargepoint import ChargePointHome
-
-            self.chargepoint = ChargePointHome(cc, self.loop)
-        self._cp_loaded = 0.0
-        self.ge = None
-        gc = cfg_home.get("ge") or {}
-        if "ge" in cfg_home and gc.get("enabled", True):
-            from .ge import GeHome
-
-            self.ge = GeHome(gc, self.loop)
-        self._ge_loaded = 0.0
-        self.mocreo = None
-        mo = cfg_home.get("mocreo") or {}
-        if "mocreo" in cfg_home and mo.get("enabled", True):
-            from .mocreo import Mocreo
-
-            self.mocreo = Mocreo(mo)
-        self._mocreo_loaded = 0.0
-        self.govee = None
-        gv = cfg_home.get("govee") or {}
-        if "govee" in cfg_home and gv.get("enabled", True):
-            from .govee import Govee
-
-            self.govee = Govee(gv)
-        self._govee_loaded = 0.0
-        self.blueair = None
-        ba = cfg_home.get("blueair") or {}
-        if "blueair" in cfg_home and ba.get("enabled", True):
-            from .blueair import BlueairHome
-
-            self.blueair = BlueairHome(ba, self.loop)
-        self._blueair_loaded = 0.0
-        self.dogwatch = None
-        dw = cfg_home.get("dogwatch") or {}
-        if "dogwatch" in cfg_home and dw.get("enabled", True) and dw.get("host"):
-            from .dogwatch import DogWatch
-
-            self.dogwatch = DogWatch(dw)
-        self.bhyve = None
-        bh = cfg_home.get("bhyve") or {}
-        if "bhyve" in cfg_home and bh.get("enabled", True):
-            from .bhyve import BhyveHome
-
-            self.bhyve = BhyveHome(bh, self.loop)
-        self._bhyve_loaded = 0.0
+        # every configured manufacturer (tools/home_brands.py): brand key -> its driver; home.ring etc. read it
+        for b in home_brands.brands():
+            if b.enabled(cfg_home):
+                try:
+                    self.drivers[b.key] = home_brands.make_driver(b, cfg_home, self.loop, announce)
+                except Exception:
+                    log.exception("home: %s didn't start", b.title)
         self.plex = None               # set by register() when [plex] is configured: what a TV plays in Plex
 
     # devices, including Lutron's (read from the bridge, refreshed every 10 minutes)
@@ -836,82 +760,62 @@ class Home:
                 self._lutron_loaded = time.time()
             except Exception as e:
                 log.warning("Lutron device list: %s", e)
-        if self.lg and time.time() - self._lg_loaded > 3600:
+        now = time.time()
+        for b, drv in self.brands_on():              # each brand's device list, re-read every reload_every
+            if not callable(getattr(drv, "load", None)) or not home_brands.signed_in(drv):
+                continue
+            last = self._loaded.get(b.key)
+            if last is not None and (not b.reload_every or now - last <= b.reload_every):
+                continue
             try:
-                self.lg.load()
-                self._lg_loaded = time.time()
+                drv.load()
+                self._loaded[b.key] = time.time()
             except Exception as e:
-                log.warning("LG appliance list: %s", e)
-                self._lg_loaded = time.time() - 3000        # retry in 10 minutes
-        if self.nest and self.nest.signed_in() and time.time() - self._nest_loaded > 3600:
-            try:
-                self.nest.load()
-                self._nest_loaded = time.time()
-            except Exception as e:
-                log.warning("Nest device list: %s", e)
-                self._nest_loaded = time.time() - 3000
-        if self.mocreo and self.mocreo.signed_in() and time.time() - self._mocreo_loaded > 3600:
-            try:
-                self.mocreo.load()
-                self._mocreo_loaded = time.time()
-            except Exception as e:
-                log.warning("MOCREO sensor list: %s", e)
-                self._mocreo_loaded = time.time() - 3000
-        if self.ge and self.ge.signed_in() and time.time() - self._ge_loaded > 3600:
-            try:
-                self.ge.load()
-                self._ge_loaded = time.time()
-            except Exception as e:
-                log.warning("GE appliance list: %s", e)
-                self._ge_loaded = time.time() - 3000
-        if self.chargepoint and self.chargepoint.signed_in() and time.time() - self._cp_loaded > 3600:
-            try:
-                self.chargepoint.load()
-                self._cp_loaded = time.time()
-            except Exception as e:
-                log.warning("ChargePoint device list: %s", e)
-                self._cp_loaded = time.time() - 3000
-        if self.meross and self.meross.signed_in() and time.time() - self._meross_loaded > 3600:
-            try:
-                self.meross.load()
-                self._meross_loaded = time.time()
-            except Exception as e:
-                log.warning("Meross device list: %s", e)
-                self._meross_loaded = time.time() - 3000
-        if self.govee and self.govee.signed_in() and time.time() - self._govee_loaded > 3600:
-            try:
-                self.govee.load()
-                self._govee_loaded = time.time()
-            except Exception as e:
-                log.warning("Govee device list: %s", e)
-                self._govee_loaded = time.time() - 3000
-        if self.blueair and self.blueair.signed_in() and time.time() - self._blueair_loaded > 3600:
-            try:
-                self.blueair.load()
-                self._blueair_loaded = time.time()
-            except Exception as e:
-                log.warning("Blueair device list: %s", e)
-                self._blueair_loaded = time.time() - 3000
-        if self.bhyve and self.bhyve.signed_in() and time.time() - self._bhyve_loaded > 3600:
-            try:
-                self.bhyve.load()
-                self._bhyve_loaded = time.time()
-            except Exception as e:
-                log.warning("B-hyve device list: %s", e)
-                self._bhyve_loaded = time.time() - 3000
-        if self.ring and self.ring.signed_in() and time.time() - self._ring_loaded > 3600:
-            try:
-                self.ring.load()
-                self._ring_loaded = time.time()
-            except Exception as e:
-                log.warning("Ring device list: %s", e)
-                self._ring_loaded = time.time() - 3000
-        return (self.devices + (self.lutron.devices if self.lutron else []) + (self.lg.devices if self.lg else [])
-                + (self.nest.devices if self.nest else []) + (self.ring.devices if self.ring else [])
-                + (self.meross.devices if self.meross else []) + (self.chargepoint.devices if self.chargepoint else [])
-                + (self.ge.devices if self.ge else []) + (self.mocreo.devices if self.mocreo else [])
-                + (self.govee.devices if self.govee else []) + (self.blueair.devices if self.blueair else [])
-                + (self.dogwatch.devices if self.dogwatch else []) + (self.bhyve.devices if self.bhyve else []))
+                log.warning("%s device list: %s", b.title, e)
+                self._loaded[b.key] = time.time() - max(b.reload_every - 600, 0)     # try again in 10 minutes
+        return (self.devices + (self.lutron.devices if self.lutron else [])
+                + [d for _, drv in self.brands_on() for d in (getattr(drv, "devices", None) or [])])
+
+    # ------------------------------------------------------------ brands
+    def __getattr__(self, name):
+        """home.govee, home.ring...: that brand's driver, or None when it isn't set up."""
+        if name.startswith("__") or name in ("drivers", "_loaded"):
+            raise AttributeError(name)
+        if name in home_brands.keys():
+            return self.__dict__.get("drivers", {}).get(name)
+        raise AttributeError(name)
+
+    def __setattr__(self, name, value):
+        m = re.fullmatch(r"_(\w+)_loaded", name)
+        if name in home_brands.keys():
+            self.use(name, value)
+        elif m and m.group(1) in home_brands.keys():
+            self.__dict__.setdefault("_loaded", {})[m.group(1)] = value
+        else:
+            super().__setattr__(name, value)
+
+    def use(self, key: str, driver, loaded: bool = False) -> None:
+        """Put a brand's driver in place (or None to remove it); loaded=True: don't read its device list."""
+        if driver is None:
+            self.drivers.pop(key, None)
+        else:
+            self.drivers[key] = driver
+        if loaded:
+            self._loaded[key] = float("inf")
+
+    def brands_on(self):
+        """(brand, driver) for every configured brand, in registry order."""
+        for key, drv in list(self.drivers.items()):
+            b = home_brands.get(key)
+            if b is not None:
+                yield b, drv
+
+    def owner(self, d: Device):
+        """(brand, driver) a device belongs to, or (None, None) for the local ones."""
+        for b, drv in self.brands_on():
+            if d in (getattr(drv, "devices", None) or []):
+                return b, drv
+        return None, None
 
     def find(self, query: str) -> list[Device]:
         q = (query or "").lower().replace("'s", "").replace("_", " ")
@@ -977,30 +881,9 @@ class Home:
 
     def _control(self, d: Device, action: str, value: str) -> str:
         try:
-            if self.mocreo and d in self.mocreo.devices:
-                return self.mocreo.act(d, action, value)
-            if self.govee and d in self.govee.devices:
-                return self.govee.act(d, action, value)
-            if self.blueair and d in self.blueair.devices:
-                return self.blueair.act(d, action, value)
-            if self.dogwatch and d in self.dogwatch.devices:
-                return self.dogwatch.act(d, action, value)
-            if self.bhyve and d in self.bhyve.devices:
-                return self.bhyve.act(d, action, value)
-            if self.ge and d in self.ge.devices:
-                return self.ge.act(d, action, value)
-            if self.chargepoint and d in self.chargepoint.devices:
-                return self.chargepoint.act(d, action, value)
-            if self.meross and d in self.meross.devices:
-                return self.meross.act(d, action, value)
-            if self.ring and d in self.ring.devices:
-                return self.ring.act(d, action, value)
-            if self.nest and d in self.nest.devices:
-                if action in ("heat", "cool", "heat-cool", "heatcool", "auto"):
-                    action, value = "mode", action
-                return self.nest.act(d, action, value)
-            if self.lg and d in self.lg.devices:
-                return self.lg.act(d, action, value)
+            _, drv = self.owner(d)
+            if drv is not None:                          # a brand's device: its own driver
+                return drv.act(d, action, value)
             if d.kind in ("light", "switch", "shade", "fan"):
                 return self.lutron.act(d, action, value)
             if d.kind == "androidtv":
@@ -1081,12 +964,17 @@ def register(reg: ToolRegistry, cfg) -> None:
             if a == "list":
                 return home.listing()
             dev = "everything"
-        govee_scene = a == "scene" and bool(home.govee) and (
-            any(d in home.govee.devices for d in home.find(dev)) if dev else
-            not home.lutron and len(home.govee.devices) == 1)
-        if govee_scene and not dev:
-            dev = home.govee.devices[0].name
-        if a == "scene" and not govee_scene:
+        def has_scenes(d) -> bool:                    # a brand with its own scenes (Govee), not Lutron's
+            b, _ = home.owner(d)
+            return bool(b and b.scenes)
+
+        brand_scene = False
+        if a == "scene":
+            scened = [d for d in home.all() if has_scenes(d)]
+            brand_scene = any(has_scenes(d) for d in home.find(dev)) if dev else (not home.lutron and len(scened) == 1)
+            if brand_scene and not dev:
+                dev = scened[0].name
+        if a == "scene" and not brand_scene:
             if not home.lutron:
                 return "There's no Lutron bridge configured."
             try:
@@ -1169,27 +1057,11 @@ def register(reg: ToolRegistry, cfg) -> None:
         reg.get("home").description = describe(home)
 
     threading.Thread(target=refresh, name="home-devices", daemon=True).start()
-    if home.mocreo and home.mocreo.signed_in():   # leaks, low batteries, offline sensors, temperature limits
-        home.mocreo.watch(notify("sensor"))
-        home.mocreo.start()
-    if home.ge and home.ge.signed_in():           # live SmartHQ connection; "the dishwasher has finished"
-        home.ge.watch(notify("dishwasher"))
-        home.ge.start()
-    if home.chargepoint and home.chargepoint.signed_in():   # "the car has finished charging"
-        home.chargepoint.watch(notify("car"))
-    if home.ring:
-        home.ring.reg = reg
-        home.ring.announce = notify("motion")
-        if home.ring.signed_in():
-            home.ring.listen()       # "motion at the backyard camera"
-    if home.lg:                       # "the dryer has finished"
-        home.lg.watch(notify("laundry"))
-    if home.dogwatch:                 # "the dog fence transmitter is offline"
-        home.dogwatch.watch(notify("fence"))
-    if home.bhyve:
-        home.bhyve.reg = reg          # watering asks for a spoken yes
-        if home.bhyve.signed_in():    # "the sprinklers have finished watering"
-            home.bhyve.watch(notify("sprinkler"))
+    for b, drv in home.brands_on():          # alerts ("the dryer has finished"), live connections
+        try:
+            home_brands.start(b, drv, reg, notify)
+        except Exception:
+            log.exception("home: %s didn't start", b.title)
 
 
 LIGHT_KINDS = {"light", "switch"}
@@ -1197,37 +1069,18 @@ TV_KINDS = {"roku", "androidtv"}
 SNAPSHOT_RX = re.compile(r"\b(show me|let me see|picture|photo|snapshot|image|what (?:does|can) (?:the|my) \w+ "
                          r"(?:camera )?see|look at|pull up)\b", re.I)
 
-THERMO_RX = re.compile(r"\b(thermostat|(?:temperature|temp|humidity)\s+(?:is it\s+)?(?:inside|indoors|in (?:the|my|our) "
-                       r"(?:house|home|hallway))|(?:inside|indoor|house|home) (?:temperature|temp|humidity)|how (?:warm|cold|"
-                       r"hot|humid) is it (?:inside|in here|in the house|at home)|(?:is|are) the (?:heat|heater|furnace|ac|air "
-                       r"conditioning|air conditioner) (?:on|running|going)|heat(?:ing)? (?:set|on)\b)", re.I)
-CHARGE_RX = re.compile(r"\b(?:is|are|has|how)\b.*\b(?:car|ev|tesla|vehicle)\b.*\b(?:charg\w*|plugged)\b|"
-                       r"\b(?:charger|chargepoint)\b", re.I)
-LAUNDRY_RX = re.compile(r"\b(laundry|washer|dryer|washing machine|wash cycle|dry cycle)\b", re.I)
 
 
 def status_question(text: str, home: Home) -> str | None:
     """A request about the thermostat or the laundry: the device to read before the model answers, so it
-    answers from the real reading (it once said "72 degrees" with no look at all). Read-only."""
+    answers from the real reading (it once said "72 degrees" with no look at all). Read-only. Each brand
+    says which questions are its own (HomeBrand.read_first)."""
     kinds = {d.kind for d in home.all()}
-    if "thermostat" in kinds and THERMO_RX.search(text or ""):
-        return "thermostat"
-    if "charger" in kinds and CHARGE_RX.search(text or "") and not re.search(r"\b(start|stop)\b", text or "", re.I):
-        return "car charger"
-    if "sensor" in kinds and re.search(r"\b(sensors?|leaks?|leaking|water on the floor|mocreo)\b", text or "", re.I):
-        return "sensors"
-    if "dishwasher" in kinds and re.search(r"\b(dishwasher|dishes)\b", text or "", re.I) and not re.search(
-            r"\b(start|run|stop)\b", text or "", re.I):
-        return "dishwasher"
-    if "sprinkler" in kinds and re.search(r"\b(sprinklers?|irrigation|watering|watered|lawn|b-?hyve)\b",
-                                          text or "", re.I) and not re.search(r"\b(start|stop|turn|delay|cancel)\b",
-                                                                              text or "", re.I):
-        return "sprinklers"
-    if "fence" in kinds and re.search(r"\b(dog ?fence|fence|dogwatch|smartfence|collar)\b", text or "", re.I):
-        return "dog fence"
-    if kinds & {"washer", "dryer"} and LAUNDRY_RX.search(text or ""):
-        m = re.search(r"\b(washer|washing machine|dryer)\b", text, re.I)
-        return ("dryer" if "dry" in m.group(1).lower() else "washer") if m else "laundry"
+    for b in home_brands.brands():               # a brand whose devices are here, in registry order
+        if b.read_first and kinds & set(b.kinds):
+            dev = b.read_first(text or "")
+            if dev:
+                return dev
     return None
 
 
@@ -1261,33 +1114,4 @@ def describe(home: Home) -> str:
             "setup; value = the code shown on a Google TV) | list | show (puts the HOME status screen on the "
             "HUD: 'show home status'). "
             f"LIGHTS: {lines or 'none'}. OTHER DEVICES: {other}, Printer (status only)."
-            + (" LG APPLIANCES (status and time left only; 'is the laundry done?' = status of the washer and "
-               "dryer): " + ", ".join(d.name for d in home.lg.devices) + "." if home.lg and home.lg.devices else "")
-            + (" THERMOSTAT: " + ", ".join(d.name for d in home.nest.devices) + " (action status; level with value = a temperature or 'up 2'/'down'; mode heat/cool/heat-cool/off; eco on/off; fan with minutes or off)."
-               if home.nest and home.nest.devices else "")
-            + (" RING CAMERAS: " + ", ".join(d.name for d in home.ring.devices) + " (action status | history | motion with value on/off | snapshot | siren, which asks first)." if home.ring and home.ring.devices else "")
-            + (" SMART PLUGS: " + ", ".join(d.name for d in home.meross.devices) + " (status incl. watts | on | off)."
-               if home.meross and home.meross.devices else "")
-            + (" EV CHARGER: " + ", ".join(d.name for d in home.chargepoint.devices) + " (status = plugged in / charging / kWh and miles added | start | stop)." if home.chargepoint and home.chargepoint.devices else "")
-            + (" GE APPLIANCES (status = running / stage / time left / finished / door / rinse aid; the dishwasher "
-               "also takes start | pause | cancel. Starting needs someone to have closed the door and pressed Remote "
-               "Enable on the dishwasher; if not, say so. Other GE appliances are status only): " + ", ".join(d.name for d in home.ge.devices) + "."
-               if home.ge and home.ge.devices else "")
-            + (" SENSORS (MOCREO, read-only; status = temperature / leak; device 'sensors' = all): "
-               + ", ".join(d.name for d in home.mocreo.devices) + "." if home.mocreo and home.mocreo.devices else "")
-            + (" GOVEE (also called 'the Govee lights'): " + ", ".join(f"{d.name} ({d.kind})" for d in home.govee.devices)
-               + " (status | on | off | level 1-100 or up/down | color with value = a color name, #hex, or "
-               "warm/neutral/cool white | scene with value = a scene name, e.g. Christmas, Thanksgiving, Go Team | "
-               "pattern with value = colors along the light, e.g. 'red and green', 'red white and blue', or a theme "
-               "like christmas/halloween | music with value = a style or empty)."
-               if home.govee and home.govee.devices else "")
-            + (" AIR PURIFIERS (Blueair): " + ", ".join(d.name for d in home.blueair.devices) + " (status = on/off, "
-               "mode, air quality PM2.5, filter used | on | off | mode with value auto/night/manual | fan with value "
-               "low/medium/high, 0-100 or up/down)." if home.blueair and home.blueair.devices else "")
-            + (" DOG FENCE: " + home.dogwatch.devices[0].name + " (status only: is the DogWatch transmitter online "
-               "and checking in; its fence / controller / collar lights can't be read)." if home.dogwatch else "")
-            + (" SPRINKLERS (B-hyve): " + ", ".join(d.name for d in home.bhyve.devices) + " with zones "
-               + ", ".join(z for d in home.bhyve.devices for z in home.bhyve.zones(d.ref).values())
-               + " (status = schedule, watering now, rain delay, next and last watering | water with value = zone "
-               "and minutes, e.g. 'Patio 10' - it asks for a yes | stop | rain_delay with value = hours, '2 days' "
-               "or 'cancel')." if home.bhyve and home.bhyve.devices else ""))
+            + "".join(" " + t for t in (b.describe(drv) for b, drv in home.brands_on()) if t))

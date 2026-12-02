@@ -20,15 +20,16 @@ VIEW_LISTENERS: list = []          # fn() - the web server switches the HUD to H
 CACHE_SECONDS = 20                 # a snapshot younger than this is reused as is
 WARM_SECONDS = 120                 # the web server re-reads every device this often, so HOME opens instantly
 SERVE_SECONDS = WARM_SECONDS + 60  # /api/home answers from the warm copy while it is younger than this
+# each brand puts its own kinds in a group (HomeBrand.groups); these are the local devices'
 GROUPS = [
     ("lights", "LIGHTS", {"light", "switch"}),
-    ("climate", "CLIMATE", {"thermostat", "sensor", "purifier"}),
+    ("climate", "CLIMATE", set()),
     ("tv", "TELEVISIONS", {"roku", "androidtv"}),
     ("audio", "SPEAKERS", {"cast", "bose"}),
-    ("appliances", "APPLIANCES", {"washer", "dryer", "dishwasher", "ge", "styler", "fridge", "oven", "govee"}),
-    ("car", "CAR", {"charger"}),
-    ("yard", "YARD", {"sprinkler"}),
-    ("security", "SECURITY", {"camera", "fence"}),
+    ("appliances", "APPLIANCES", set()),
+    ("car", "CAR", set()),
+    ("yard", "YARD", set()),
+    ("security", "SECURITY", set()),
     ("plugs", "SMART PLUGS", {"plug"}),
     ("office", "OFFICE", {"printer"}),
 ]
@@ -40,7 +41,9 @@ def group_of(d) -> str | None:
     with the appliances."""
     if d.kind == "sensor" and APPLIANCE_SENSOR_RX.search(d.name):
         return "appliances"
-    return next((gid for gid, _, kinds in GROUPS if d.kind in kinds), None)
+    from .home_brands import kind_groups
+
+    return next((gid for gid, _, kinds in GROUPS if d.kind in kinds), None) or kind_groups().get(d.kind)
 
 
 SHOW_RX = re.compile(r"\b(show|display|open|pull up|bring up)\b.*\bhome\b.*\b(status|screen|dashboard|view|"
@@ -164,21 +167,13 @@ def _item(home, d) -> dict:
     if d.kind == "purifier":                # shown beside the temperature: "64° / 40%"
         m = re.search(r"(\d+(?:\.\d+)?)% humidity", text)
         item["humidity"] = float(m.group(1)) if m else None
-    mocreo = getattr(home, "mocreo", None)
-    if mocreo and d in mocreo.devices:      # sensors push readings: when the last one arrived
-        reported = mocreo.reported_at(d)
-        if reported:
-            item["reported"] = reported
-    ring = getattr(home, "ring", None)
-    if d.kind == "camera" and ring and getattr(ring, "motion", None):   # recent motion times, for the history
-        item["motion"] = ring.motion.get(str(d.ref), [])
-    govee = getattr(home, "govee", None)
-    if govee and d in govee.devices:            # Govee lights: a double-width card with scene / pattern buttons
+    owner = getattr(home, "owner", None)
+    drv = owner(d)[1] if callable(owner) else None
+    if drv is not None and callable(getattr(drv, "card", None)):   # a brand's extras (Govee's scene buttons)
         try:
-            item["presets"] = govee.presets(d)
-            item["wide"] = any(item["presets"].values())
+            item.update(drv.card(d) or {})
         except Exception:
-            log.debug("govee presets failed", exc_info=True)
+            log.debug("%s card extras failed", d.name, exc_info=True)
     return item
 
 

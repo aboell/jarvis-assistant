@@ -28,6 +28,8 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import re
+from .home_brands import HomeBrand
 
 log = logging.getLogger(__name__)
 CLOUD_DOMAIN = "dogwatch.thoughtsynth.net"
@@ -176,3 +178,23 @@ class DogWatch:
         t = threading.Thread(target=run, name="dogwatch", daemon=True)
         t.start()
         return t
+
+
+# ---------------------------------------------------------------- the brand (tools/home_brands.py)
+BRAND = HomeBrand(
+    key="dogwatch",
+    title="DogWatch SmartFence",
+    summary="is the fence transmitter online; an alert when it drops",
+    setup="the transmitter's address (host) in SETTINGS > home > dogwatch",
+    needs="host",
+    connect=lambda conf, ctx: DogWatch(conf),
+    kinds={"fence": {"fence", "dogwatch", "smartfence", "collar"}},
+    groups={"fence": "security"},
+    prompt="DOG FENCE: {names} (status only: is the DogWatch transmitter online and checking in; its fence / "
+           "controller / collar lights can't be read).",
+    commands=[("Is the dog fence OK?", "The DogWatch transmitter: online and checking in; you'll hear if it goes offline")],
+    read_first=lambda text: "dog fence" if re.search(r"\b(dog ?fence|fence|dogwatch|smartfence|collar)\b", text, re.I)
+    else None,
+    alert="fence",
+    reload_every=0,
+)

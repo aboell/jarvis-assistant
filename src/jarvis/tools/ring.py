@@ -29,6 +29,7 @@ import uuid
 from datetime import datetime, timezone
 
 from ..config import PROJECT_ROOT
+from .home_brands import HomeBrand
 
 log = logging.getLogger(__name__)
 DIR = PROJECT_ROOT / "data" / "home"
@@ -197,6 +198,10 @@ class Ring:
         except Exception as e:
             log.debug("ring history: %s", e)
         return ", ".join(bits)
+
+    def card(self, dev) -> dict:
+        """The HOME card: recent motion times, for the history graph."""
+        return {"motion": self.motion.get(str(dev.ref), [])} if dev.kind == "camera" and self.motion else {}
 
     def act(self, dev, action: str, value: str) -> str:
         c = self.cam(dev)
@@ -402,6 +407,30 @@ def _auth() -> None:
 
     asyncio.run(go())
     print("Signed in to Ring. Token saved in", TOKEN_FILE)
+
+
+# ---------------------------------------------------------------- the brand (tools/home_brands.py)
+def _start(ring: Ring, ctx) -> None:
+    ring.reg = ctx.reg                 # the siren asks for a spoken yes
+    ring.announce = ctx.say
+    if ring.signed_in():
+        ring.listen()                  # "motion at the backyard camera"
+
+
+BRAND = HomeBrand(
+    key="ring",
+    title="Ring cameras and doorbells",
+    summary="status, snapshots, motion alerts",
+    setup="python -m jarvis.tools.ring auth",
+    connect=lambda conf, ctx: Ring(conf, ctx.loop, ctx.announce),
+    kinds={"camera": {"camera", "cameras", "cam", "cams", "ring"}},
+    groups={"camera": "security"},
+    prompt="RING CAMERAS: {names} (action status | history | motion with value on/off | snapshot | siren, which "
+           "asks first).",
+    commands=[("Show me the backyard camera", "Ring: the latest picture; “are the cameras online?”, “any motion outside?”")],
+    alert="motion",
+    start=_start,
+)
 
 
 if __name__ == "__main__":
