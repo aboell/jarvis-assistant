@@ -20,6 +20,39 @@ _STAGE = (r"chuckles?|laughs?|sighs?|smirks?|grins?|winks?|coughs?|shrugs?|pause
           r"ahem|rolls eyes|raises an? eyebrow|dramatic pause|sarcastically|deadpan")
 
 
+_DIGIT = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
+# US phone numbers: (402) 555-1234, 402-555-1234, 402.555.1234, 402 555 1234, +1 / 1 in front, a bare
+# 10-digit number, or a local 555-1234. Not part of a longer number, a decimal, a price or a time.
+_PHONE = re.compile(
+    r"(?<![\w$.,:/-])"
+    r"(?:(?P<one>\+?1)[\s.-]?)?"
+    r"(?:\((?P<a1>\d{3})\)\s?|(?P<a2>\d{3})[\s.-])(?P<p>\d{3})[\s.-](?P<l>\d{4})"
+    r"(?![\w$/-]|[.,:]\d)"
+    r"|(?<![\w$.,:/-])(?P<one2>\+?1)?(?P<bare>\d{10})(?![\w$/-]|[.,:]\d)"
+    r"|(?<![\w$.,:/(+-])(?P<lp>\d{3})-(?P<ll>\d{4})(?![\w$/-]|[.,:]\d)")
+
+
+def _digits(s: str) -> str:
+    return " ".join(_DIGIT[int(c)] for c in s)
+
+
+def speak_phone_numbers(text: str) -> str:
+    """Phone numbers digit by digit, with a pause between the groups ("402" is "four zero two", not "four
+    hundred two"): "(402) 555-1234" -> "four zero two, five five five, one two three four"."""
+    def say(m: re.Match) -> str:
+        if m.group("bare"):
+            b = m.group("bare")
+            groups = [b[:3], b[3:6], b[6:]]
+            one = m.group("one2")
+        elif m.group("lp"):
+            groups, one = [m.group("lp"), m.group("ll")], None
+        else:
+            groups = [m.group("a1") or m.group("a2"), m.group("p"), m.group("l")]
+            one = m.group("one")
+        return ("one, " if one else "") + ", ".join(_digits(g) for g in groups)
+    return _PHONE.sub(say, text)
+
+
 def clean_for_speech(text: str) -> str:
     """Strip Markdown and other things that sound bad when read aloud."""
     t = re.sub(r"</?tool_call>.*", " ", text, flags=re.S)
@@ -34,6 +67,7 @@ def clean_for_speech(text: str) -> str:
     t = re.sub(r"^\s*[-•]\s+", "", t, flags=re.M)
     # read letter by letter: Kokoro says "ETA" as "eeter" and a lone "A" as "uh"; "Eigh" is its "ay"
     t = re.sub(r"\bETA(s?)\b", lambda m: "E-T-Eigh" + ("s" if m.group(1) else ""), t)
+    t = speak_phone_numbers(t)             # "402" in a phone number is "four zero two", not "four hundred two"
     t = pronounce.apply(t)                 # the user's own ("Siobhan is pronounced Shivawn"), from memory notes
     t = t.replace("°F", " degrees").replace("°C", " degrees Celsius").replace("°", " degrees")
     t = re.sub(r"\s+", " ", t)
