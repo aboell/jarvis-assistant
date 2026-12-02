@@ -29,3 +29,11 @@ def _controls_sandbox(tmp_path, monkeypatch):
 
     monkeypatch.setattr(hub, "CONTROLS_PATH", tmp_path / "controls.json")
 
+
+@pytest.fixture(autouse=True)
+def _brand_health_sandbox(tmp_path, monkeypatch):
+    """No test may read or write the real record of which home services can be reached
+    (data/home/brand_health.json)."""
+    from jarvis.tools import home_brands
+
+    monkeypatch.setattr(home_brands, "HEALTH_FILE", tmp_path / "brand_health.json")

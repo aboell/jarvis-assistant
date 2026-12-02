@@ -255,6 +255,12 @@ announce = false         # also say new ones out loud (Speak switch, quiet hours
 # waiting_on_days = 3                # "who am I waiting on?": sent mail unanswered this long
 
 [home]
+# Say so when a home service that worked can't be reached any more (sign-in expired, the service refusing
+#   the connection, not answering), and again when it's back. Its devices stay on the HOME screen as
+#   NO ACCESS tiles either way. Silence one service with announce_unavailable = false in its own section
+#   (e.g. [home.nest]), or by voice: "stop the Nest alerts".
+# announce_unavailable = true
+
 # Devices on the LAN Jarvis can check and control with the `home` tool ("turn off the garage TV",
 # "kitchen speaker volume 30", "dim the office lights to 40", "is the printer low on ink?").
 # kind: roku | androidtv (Google TV, one-time pairing code) | cast (Google/Nest speaker) | bose (SoundTouch)

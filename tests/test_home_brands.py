@@ -165,3 +165,152 @@ def test_hud_page_carries_the_home_examples(monkeypatch):
 
     page = asyncio.run(s.index(None)).text
     assert '"homeCmds": ' not in page and 'homeCmds: [["Turn on the porch glow"' in page
+
+
+# ---------------------------------------------------------------- a service that can't be reached
+def test_classify_names_the_cause():
+    c = home_brands.classify
+    assert c(RuntimeError('Google sign-in failed (400): {"error": "invalid_grant", "error_description": '
+                          '"Token has been expired or revoked."}')) == "signin"
+    assert c(RuntimeError("FORBIDDEN: [POST] https://discovery.example.com/v3/globalconfig")) == "refused"
+    assert c(TimeoutError()) == "no_answer" and c(OSError("Connection reset by peer")) == "no_answer"
+    assert c(ValueError("odd reply")) == "error"
+
+
+class Flaky(Porch):
+    """Porch, whose cloud can be made to fail."""
+    fail = None
+
+    def load(self):
+        if Flaky.fail:
+            raise Flaky.fail
+        super().load()
+
+    def act(self, dev, action, value):
+        if Flaky.fail:
+            raise Flaky.fail
+        return super().act(dev, action, value)
+
+
+FLAKY = home_brands.HomeBrand(
+    key="glowco", title="GlowCo porch lights", summary="on/off", setup="python -m jarvis.tools.glowco auth",
+    needs="api_key", connect=lambda conf, ctx: Flaky(conf), kinds={"glow": {"glow", "glows"}},
+    groups={"glow": "lights"}, prompt="GLOWCO LIGHTS: {names} (status | on | off).",
+    commands=[("Turn on the porch glow", "GlowCo lights")])
+EXPIRED = RuntimeError('sign-in failed (400): {"error": "invalid_grant"}')
+
+
+@pytest.fixture
+def flaky(monkeypatch):
+    """A registered Jarvis with the flaky brand; returns (home, cfg, said, retry) - retry() makes the next
+    home.all() try the device list again."""
+    monkeypatch.setattr(home_brands, "_brands", [FLAKY])
+    words = {k: set(v) for k, v in home.KIND_WORDS.items()}
+    words["glow"] = {"glow", "glows"}
+    monkeypatch.setattr(home, "KIND_WORDS", words)
+    Flaky.fail = None
+    said = []
+    monkeypatch.setattr(home_view, "push_alert", lambda cat, text: said.append(text))
+    # a device with no driver: the HOME snapshot never reaches out to the network
+    cfg = {"devices": [{"name": "Test gadget", "kind": "gadget", "host": ""}], "glowco": {"api_key": "k"}}
+    made = []
+    real = home.Home
+    monkeypatch.setattr(home, "Home", lambda conf, announce=None: made.append(real(conf, announce)) or made[-1])
+    reg = ToolRegistry()
+    reg.turn_at = 1.0
+    home.register(reg, SimpleNamespace(raw={"home": cfg}))
+    h = made[0]
+    import threading
+
+    for th in threading.enumerate():                          # register's first device-list read
+        if th.name == "home-devices":
+            th.join(10)
+    h.all()
+
+    def retry():
+        h._loaded["glowco"] = 0.0
+        h._retry.clear()
+    return h, cfg, said, retry, reg
+
+
+def test_an_expired_sign_in_is_said_once_shown_and_told(flaky):
+    h, cfg, said, retry, reg = flaky
+    assert [d.name for d in h.glowco.devices] == ["Porch light"] and said == []
+    Flaky.fail = EXPIRED
+    retry()
+    h.all()
+    assert said == ["The GlowCo porch lights sign-in has expired, so I can't reach it. Sign in again to reconnect it."]
+    retry()
+    h.all()
+    assert len(said) == 1                                     # once per outage
+    text = home.describe(h)
+    assert "UNAVAILABLE NOW" in text and "python -m jarvis.tools.glowco auth" in text
+    assert "UNAVAILABLE" in reg.get("home").description       # the model is told without waiting for a call
+    snap = home_view.snapshot(h, fresh=True)
+    tile = next(i for g in snap["groups"] for i in g["items"] if i["name"] == "Porch light")
+    assert tile["state"] == "noaccess" and tile["access"] == {"network": True, "allowed": False}
+    assert "sign-in has expired" in tile["text"]
+    assert "GlowCo porch lights: UNAVAILABLE" in h.listing()
+
+    Flaky.fail = None                                         # signed in again
+    retry()
+    h.all()
+    assert said[-1] == "The GlowCo porch lights is reachable again." and "UNAVAILABLE" not in home.describe(h)
+
+
+def test_after_a_restart_the_tiles_stay_and_nothing_is_said_again(flaky, monkeypatch):
+    h, cfg, said, retry, reg = flaky
+    Flaky.fail = RuntimeError("FORBIDDEN: [POST] https://example.com/globalconfig")
+    retry()
+    h.all()
+    assert said == ["The GlowCo porch lights service is refusing my connection, so I can't reach it right now."]
+    h2 = type(h)(cfg)                                         # a restart: a new Home, same record
+    h2.health.on_change = lambda b, down: said.append("again")
+    h2.all()
+    assert h2.glowco.devices == [] and len(said) == 1
+    snap = home_view.snapshot(h2, fresh=True)
+    tile = next(i for g in snap["groups"] for i in g["items"] if i["name"] == "Porch light")
+    assert tile["state"] == "noaccess" and tile["access"]["network"] is True and "refused" in tile["text"]
+
+
+def test_no_answer_waits_for_a_second_failure(flaky):
+    h, cfg, said, retry, reg = flaky
+    Flaky.fail = TimeoutError()
+    retry()
+    h.all()
+    assert said == []                                         # could be a blip
+    retry()
+    h.all()
+    assert said == ["The GlowCo porch lights service isn't answering, so I can't reach it right now."]
+
+
+def test_notices_can_be_silenced_by_setting_and_by_voice(flaky, monkeypatch):
+    h, cfg, said, retry, reg = flaky
+    saved = []
+    from jarvis import config_editor
+
+    monkeypatch.setattr(config_editor, "apply_changes", lambda ch: saved.append(ch) or {"ok": True})
+    out = reg.get("home").func(device="the glowco", action="alerts", value="off")
+    assert saved == [{"home.glowco.announce_unavailable": False}] and "won't announce" in out
+    assert cfg["glowco"]["announce_unavailable"] is False
+    Flaky.fail = EXPIRED
+    retry()
+    h.all()
+    assert said == []                                         # silenced, still on the HOME screen
+    assert home_view.snapshot(h, fresh=True)["groups"]
+    out = reg.get("home").func(device="all", action="alerts", value="on")
+    assert saved[-1] == {"home.announce_unavailable": None}
+    assert "NOT DONE" in reg.get("home").func(device="sprinklers", action="alerts", value="off")
+
+
+def test_a_service_that_never_worked_shows_a_tile_but_is_not_announced(monkeypatch):
+    monkeypatch.setattr(home_brands, "_brands", [FLAKY])
+    Flaky.fail = EXPIRED
+    h = home.Home({"devices": [], "glowco": {"api_key": "k"}})
+    said = []
+    h.health.on_change = lambda b, down: said.append(down)
+    h.all()
+    Flaky.fail = None
+    assert said == []
+    tiles = home_view.unavailable_tiles(h, [])
+    assert [(d.name, i["state"]) for d, i in tiles] == [("GlowCo porch lights", "noaccess")]

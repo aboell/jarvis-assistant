@@ -732,6 +732,10 @@ class Home:
     def __init__(self, cfg_home: dict, announce=None):
         self.drivers: dict[str, object] = {}       # brand key -> driver (tools/home_brands.py)
         self._loaded: dict[str, float] = {}        # brand key -> when its device list was last read
+        self._retry: dict[str, float] = {}         # brand key -> don't try its device list again before this
+        self._refreshing = threading.Lock()
+        self.health = home_brands.BrandHealth()    # which brands can be reached; NO ACCESS tiles; announcements
+        self.configured: list = []                 # every brand set up in config.toml, even one that didn't start
         self.loop = Loop()
         self.announce = announce
         self.devices: list[Device] = []
@@ -746,10 +750,12 @@ class Home:
         # every configured manufacturer (tools/home_brands.py): brand key -> its driver; home.ring etc. read it
         for b in home_brands.brands():
             if b.enabled(cfg_home):
+                self.configured.append(b)
                 try:
                     self.drivers[b.key] = home_brands.make_driver(b, cfg_home, self.loop, announce)
-                except Exception:
+                except Exception as e:
                     log.exception("home: %s didn't start", b.title)
+                    self.health.fail(b, home_brands.classify(e), f"{type(e).__name__}: {e}", quiet=True)
         self.plex = None               # set by register() when [plex] is configured: what a TV plays in Plex
 
     # devices, including Lutron's (read from the bridge, refreshed every 10 minutes)
@@ -760,21 +766,52 @@ class Home:
                 self._lutron_loaded = time.time()
             except Exception as e:
                 log.warning("Lutron device list: %s", e)
+        if self._refreshing.acquire(blocking=False):   # one thread reads the lists; the others use what's there
+            try:
+                self._refresh_brands()
+            finally:
+                self._refreshing.release()
+        return (self.devices + (self.lutron.devices if self.lutron else [])
+                + [d for _, drv in self.brands_on() for d in (getattr(drv, "devices", None) or [])])
+
+    def _refresh_brands(self) -> None:
+        """Each brand's device list, read again every reload_every; a failure is tried again in 10 minutes and
+        recorded in self.health (which announces a brand that stops working, and its return)."""
         now = time.time()
-        for b, drv in self.brands_on():              # each brand's device list, re-read every reload_every
-            if not callable(getattr(drv, "load", None)) or not home_brands.signed_in(drv):
+        for b, drv in self.brands_on():
+            if not callable(getattr(drv, "load", None)):
                 continue
             last = self._loaded.get(b.key)
             if last is not None and (not b.reload_every or now - last <= b.reload_every):
                 continue
+            if now < self._retry.get(b.key, 0):
+                continue
+            if not home_brands.signed_in(drv):
+                self._retry[b.key] = now + home_brands.RETRY_SECONDS
+                self.health.fail(b, "signedout")
+                continue
             try:
                 drv.load()
-                self._loaded[b.key] = time.time()
             except Exception as e:
                 log.warning("%s device list: %s", b.title, e)
-                self._loaded[b.key] = time.time() - max(b.reload_every - 600, 0)     # try again in 10 minutes
-        return (self.devices + (self.lutron.devices if self.lutron else [])
-                + [d for _, drv in self.brands_on() for d in (getattr(drv, "devices", None) or [])])
+                self._retry[b.key] = time.time() + home_brands.RETRY_SECONDS
+                self.health.fail(b, home_brands.classify(e), f"{type(e).__name__}: {e}")
+                continue
+            self._loaded[b.key] = time.time()
+            self._retry.pop(b.key, None)
+            self.health.ok(b, getattr(drv, "devices", None) or [])
+
+    def problems(self) -> list[tuple]:
+        """(brand, outage) for every set-up brand that can't be reached now."""
+        out = []
+        for b in self.configured:
+            down = self.health.down(b.key)
+            if down:
+                out.append((b, down))
+        return out
+
+    def problem_lines(self) -> list[str]:
+        return [f"{b.title}: UNAVAILABLE, {home_brands.problem_text(b, down)}" for b, down in self.problems()]
 
     # ------------------------------------------------------------ brands
     def __getattr__(self, name):
@@ -907,6 +944,7 @@ class Home:
             lines.append("- Lutron lights: not paired yet (action 'pair', device 'lutron')")
         if self.lutron and self.lutron.scenes:
             lines.append("Lutron scenes: " + ", ".join(self.lutron.scenes))
+        lines += [f"- {p}" for p in self.problem_lines()]
         return "Home devices:\n" + "\n".join(lines)
 
 
@@ -938,6 +976,51 @@ def register(reg: ToolRegistry, cfg) -> None:
         home.plex = Plex(str(pc["url"]).strip(), str(pc["token"]).strip())
     notify = lambda category: notify_for(reg, category)      # noqa: E731
     reg.home = home
+
+    def brand_changed(b, down) -> None:
+        """A brand that worked stopped (down) or is back (None): tell the model, and say it unless silenced
+        ([home] announce_unavailable = false, or the same under [home.<brand>]; "stop the Nest alerts")."""
+        try:
+            reg.get("home").description = describe(home)
+        except Exception:
+            pass
+        text = home_brands.spoken(b, down)
+        if conf.get("announce_unavailable", True) is False or \
+                (conf.get(b.key) or {}).get("announce_unavailable", True) is False:
+            log.info("home (not announced): %s", text)
+            return
+        notify("access")(text)
+
+    home.health.on_change = brand_changed
+
+    def set_notices(dev: str, value: str) -> str:
+        """Turn the spoken 'can't reach it' notices off or on, for one brand or all of them (saved in
+        config.toml)."""
+        on = str(value or "").strip().lower() in ("on", "yes", "true", "enable", "enabled", "resume", "start")
+        words = set(re.findall(r"[a-z0-9]+", (dev or "").lower())) - FILLER - {"alerts", "alert", "notices", "home"}
+        if not words or words & {"everything", "all", "any", "every"}:
+            keys, names = ["home.announce_unavailable"], "every home service"
+        else:
+            hit = [b for b in home.configured
+                   if words & ({b.key} | set(re.findall(r"[a-z0-9]+", b.title.lower())) | set(b.kinds))]
+            if not hit:
+                return ("NOT DONE: no set-up home service matches that. Set up: "
+                        + ", ".join(b.title for b in home.configured) + ".")
+            keys, names = [f"home.{b.key}.announce_unavailable" for b in hit], ", ".join(b.title for b in hit)
+        from .. import config_editor
+
+        try:
+            config_editor.apply_changes({k: (None if on else False) for k in keys})
+        except Exception as e:
+            return f"NOT DONE: the setting wasn't saved ({e})"
+        for k in keys:                                   # in effect now, without a restart
+            sect = conf if k.count(".") == 1 else conf.setdefault(k.split(".")[1], {})
+            if on:
+                sect.pop("announce_unavailable", None)
+            else:
+                sect["announce_unavailable"] = False
+        return (f"I'll say so again when {names} can't be reached." if on else
+                f"I won't announce it any more when {names} can't be reached; it still shows on the HOME screen.")
     calls = {"turn": None, "n": 0}
 
     def home_tool(device: str = "", action: str = "status", value: str = "", **_) -> str:
@@ -952,6 +1035,8 @@ def register(reg: ToolRegistry, cfg) -> None:
              "skip": "next", "back": "previous", "press": "key", "input": "key", "colour": "color",
              "music mode": "music", "effect": "scene"}.get(a, a)
         dev = (device or "").strip()
+        if a in ("alerts", "notices", "announcements"):
+            return set_notices(dev, value)
         if a in ("show", "display", "screen", "dashboard", "overview"):
             from .home_view import show, snapshot, spoken_summary
 
@@ -1113,5 +1198,9 @@ def describe(home: Home) -> str:
             "level (lights: value 0-100) | open/close (shades) | scene (value = Lutron scene) | pair (first-time "
             "setup; value = the code shown on a Google TV) | list | show (puts the HOME status screen on the "
             "HUD: 'show home status'). "
+            "alerts (value off/on; device = a home service such as 'Nest', or 'all': stops or restarts the spoken "
+            "notice when that service can't be reached). "
             f"LIGHTS: {lines or 'none'}. OTHER DEVICES: {other}, Printer (status only)."
-            + "".join(" " + t for t in (b.describe(drv) for b, drv in home.brands_on()) if t))
+            + "".join(" " + t for t in (b.describe(drv) for b, drv in home.brands_on()) if t)
+            + (" UNAVAILABLE NOW (say so plainly if asked about them; don't guess a reading): "
+               + "; ".join(home.problem_lines()) + "." if home.problem_lines() else ""))

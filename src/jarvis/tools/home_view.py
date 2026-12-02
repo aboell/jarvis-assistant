@@ -168,7 +168,12 @@ def _item(home, d) -> dict:
         m = re.search(r"(\d+(?:\.\d+)?)% humidity", text)
         item["humidity"] = float(m.group(1)) if m else None
     owner = getattr(home, "owner", None)
-    drv = owner(d)[1] if callable(owner) else None
+    brand, drv = owner(d) if callable(owner) else (None, None)
+    health = getattr(home, "health", None)
+    down = health.down(brand.key) if brand is not None and health is not None else None
+    if down and (down.get("why") in ("signin", "signedout", "refused")
+                 or re.match(r"(error|didn't answer)", item["text"])):
+        return no_access(brand, down, d.name, d.kind)
     if drv is not None and callable(getattr(drv, "card", None)):   # a brand's extras (Govee's scene buttons)
         try:
             item.update(drv.card(d) or {})
@@ -203,6 +208,35 @@ def network(fortigate) -> dict | None:
     return out
 
 
+def no_access(brand, down: dict, name: str, kind: str) -> dict:
+    """A tile for a device whose service can't be reached: what's wrong, and whether the service answered at
+    all (NETWORK OK + ACCESS DENIED = the network is fine, the service won't let Jarvis in)."""
+    from .home_brands import problem_text
+
+    answered = {"signin": True, "signedout": True, "refused": True, "no_answer": False}.get(down.get("why"))
+    return {"name": name, "kind": kind, "text": f"{brand.title}: {problem_text(brand, down)}", "state": "noaccess",
+            "level": None, "temp": None, "at": time.time(), "access": {"network": answered, "allowed": False}}
+
+
+def unavailable_tiles(home, devs) -> list[tuple]:
+    """(Device, item) for each device of a set-up brand that can't be reached and has no live devices: the
+    ones it had when it last worked (or one tile named after the brand), so they don't just disappear."""
+    from .home import Device
+
+    out = []
+    health = getattr(home, "health", None)
+    for brand in getattr(home, "configured", []) or []:
+        down = health.down(brand.key) if health is not None else None
+        drv = (getattr(home, "drivers", {}) or {}).get(brand.key)
+        if not down or (drv is not None and getattr(drv, "devices", None)):
+            continue
+        kinds = list(brand.kinds) or ["unknown"]
+        for name, kind in health.remembered(brand.key) or [(brand.title, kinds[0])]:
+            if not any(d.name == name for d in devs):
+                out.append((Device(name, kind), no_access(brand, down, name, kind)))
+    return out
+
+
 def snapshot(home, fortigate=None, fresh: bool = False, max_age: float = CACHE_SECONDS) -> dict:
     with _lock:
         if not fresh and _cache and time.time() - _cache["at"] < max_age:
@@ -218,6 +252,9 @@ def snapshot(home, fortigate=None, fresh: bool = False, max_age: float = CACHE_S
                                                           "state": "offline", "level": None, "temp": None,
                                                           "at": time.time()}
         netw = net.result() if net in done else None
+    for d, item in unavailable_tiles(home, devs):     # a service that can't be reached keeps its tiles
+        devs = devs + [d]
+        items[d.name] = item
     groups = []
     for gid, title, kinds in GROUPS:
         its = [items[d.name] for d in devs if group_of(d) == gid and d.name in items]

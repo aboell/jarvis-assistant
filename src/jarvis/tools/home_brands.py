@@ -24,12 +24,18 @@ A brand's driver (the object `connect` returns):
 from __future__ import annotations
 
 import importlib
+import json
 import logging
 import re
 import sys
+import threading
+import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Callable
+
+from ..config import PROJECT_ROOT
 
 log = logging.getLogger(__name__)
 
@@ -168,6 +174,114 @@ def start(b: HomeBrand, driver, reg, notify) -> None:
         driver.watch(ctx.say)
     if callable(getattr(driver, "start", None)):
         driver.start()
+
+
+# ---------------------------------------------------------------- can each brand be reached
+# A brand that worked before and now can't be reached (sign-in expired, the service refusing the connection,
+# no answer) is said once ("The Google Nest thermostat sign-in has expired..."), shown on the HOME screen as
+# a NO ACCESS tile for each of its devices, and told to the model; then once more when it's back.
+HEALTH_FILE = PROJECT_ROOT / "data" / "home" / "brand_health.json"
+RETRY_SECONDS = 600
+
+_SIGNIN_RX = re.compile(r"invalid_grant|expired|revoked|unauthori[sz]ed|\b401\b|not signed in|needs ?sign ?in|"
+                        r"sign-?in (?:failed|required)|log ?in (?:failed|required)|bad credentials", re.I)
+_REFUSED_RX = re.compile(r"forbidden|\b403\b|access denied|blocked", re.I)
+_NO_ANSWER_RX = re.compile(r"timed? ?out|timeout|unreachable|connection (?:refused|reset|error|aborted)|"
+                           r"name resolution|getaddrinfo|cannot connect|\b50[234]\b|temporarily unavailable", re.I)
+
+
+def classify(err: BaseException) -> str:
+    """Why a brand can't be reached: signin | refused | no_answer | error."""
+    text = f"{type(err).__name__}: {err}"
+    if _SIGNIN_RX.search(text) or type(err).__name__ in ("NeedsSignIn", "NeedsPairing"):
+        return "signin"
+    if _REFUSED_RX.search(text):
+        return "refused"
+    if isinstance(err, (TimeoutError, ConnectionError)) or _NO_ANSWER_RX.search(text):
+        return "no_answer"
+    return "error"
+
+
+def signin_command(b: HomeBrand) -> str:
+    m = re.search(r"python -m jarvis\.tools\.\w+(?: auth)?", b.setup)
+    return m.group(0) if m else b.setup
+
+
+def problem_text(b: HomeBrand, down: dict) -> str:
+    """A few words for the HOME tile and the model: what's wrong, since when, and the fix."""
+    since = time.strftime("%b %d %H:%M", time.localtime(down.get("since") or time.time()))
+    why = {"signin": f"the sign-in has expired; sign in again: {signin_command(b)}",
+           "signedout": f"signed out; sign in again: {signin_command(b)}",
+           "refused": "the service answered but refused the connection (blocked on its side)",
+           "no_answer": "the service isn't answering",
+           }.get(down.get("why"), f"isn't working ({down.get('detail') or 'unknown error'})")
+    return f"{why} (since {since})"
+
+
+def spoken(b: HomeBrand, down: dict | None) -> str:
+    t = b.title
+    if down is None:
+        return f"The {t} is reachable again."
+    return {"signin": f"The {t} sign-in has expired, so I can't reach it. Sign in again to reconnect it.",
+            "signedout": f"The {t} is signed out, so I can't reach it. Sign in again to reconnect it.",
+            "refused": f"The {t} service is refusing my connection, so I can't reach it right now.",
+            "no_answer": f"The {t} service isn't answering, so I can't reach it right now.",
+            }.get(down.get("why"), f"The {t} isn't working right now, so I can't reach it.")
+
+
+class BrandHealth:
+    """Whether each configured brand can be reached, kept across restarts (data/home/brand_health.json): the
+    devices it had when it last worked (shown as NO ACCESS tiles while it's down) and the current outage,
+    announced once. on_change(brand, down | None) is called to announce an outage (None = it's back)."""
+
+    def __init__(self, path: Path | None = None):
+        self.path = path or HEALTH_FILE
+        self._lock = threading.Lock()
+        self.on_change = None
+        try:
+            self.state: dict = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            self.state = {}
+
+    def _save(self) -> None:
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self.path.write_text(json.dumps(self.state, indent=1), encoding="utf-8")
+        except OSError as e:
+            log.debug("brand health not saved: %s", e)
+
+    def ok(self, b: HomeBrand, devices) -> None:
+        with self._lock:
+            s = self.state.setdefault(b.key, {})
+            down = s.pop("down", None)
+            s["ok_at"] = time.time()
+            s["devices"] = [[d.name, d.kind] for d in list(devices or [])[:50]]
+            self._save()
+        if down and down.get("announced") and self.on_change:
+            self.on_change(b, None)
+
+    def fail(self, b: HomeBrand, why: str, detail: str = "", quiet: bool = False) -> None:
+        """Record a failed attempt. It's announced once per outage, for a brand that has worked before: at
+        once when the cause is certain (sign-in, refused), after a second failure when it may be a blip."""
+        with self._lock:
+            s = self.state.setdefault(b.key, {})
+            down = s.get("down") or {"since": time.time(), "tries": 0}
+            down.update(why=why, detail=str(detail)[:160])
+            down["tries"] += 1
+            say = (not quiet and self.on_change is not None and bool(s.get("ok_at")) and not down.get("announced")
+                   and (why in ("signin", "signedout", "refused") or down["tries"] >= 2))
+            if say:
+                down["announced"] = True
+            s["down"] = down
+            self._save()
+        if say:
+            self.on_change(b, dict(down))
+
+    def down(self, key: str) -> dict | None:
+        return (self.state.get(key) or {}).get("down")
+
+    def remembered(self, key: str) -> list[tuple[str, str]]:
+        return [(n, k) for n, k in (self.state.get(key) or {}).get("devices") or []]
 
 
 # ---------------------------------------------------------------- python -m jarvis.tools.home_brands

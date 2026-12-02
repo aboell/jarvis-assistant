@@ -9,7 +9,7 @@
   const ICON = { light: "💡", switch: "💡", thermostat: "🌡", sensor: "❄", roku: "📺", androidtv: "📺", cast: "🔊",
     bose: "🔊", washer: "🧺", dryer: "🌀", dishwasher: "🍽", ge: "🍽", charger: "🔌", camera: "📷", plug: "⏻",
     printer: "🖨", purifier: "🌬", fence: "🐕", sprinkler: "💧" };
-  const STATE = { on: "ON", off: "OFF", idle: "OK", alert: "ALERT", offline: "OFFLINE", unknown: "—" };
+  const STATE = { on: "ON", off: "OFF", idle: "OK", alert: "ALERT", offline: "OFFLINE", noaccess: "NO ACCESS", unknown: "—" };
 
   // swatches for the Govee preset buttons (names match the Govee driver's colours)
   const SWATCH = { red: "#ff2a2a", orange: "#ff8000", yellow: "#ffd000", green: "#20e040", teal: "#00ffc0",
@@ -64,6 +64,10 @@
     const rows = [];
     if (it.reported) rows.push(span("REPORTED", it.reported, "Last reading from the sensor:"));
     if (it.at) rows.push(span("CHECKED", it.at, `${J.name || "Jarvis"} read this status:`));
+    if (it.access) {                       // a service that won't let Jarvis in: is the network fine, at least?
+      const net = it.access.network === true ? '<b class="ok">✓</b>' : it.access.network === false ? '<b class="no">✗</b>' : "?";
+      rows.unshift(`<span class="hc-access" title="Network: did the service answer? Access: did it let ${esc(J.name || "Jarvis")} in?">NETWORK ${net} · ACCESS <b class="no">✗</b></span>`);
+    }
     return rows.length ? `<div class="hc-foot">${rows.join("")}</div>` : "";
   }
   const reage = () => document.querySelectorAll("#home-grid .hc-at").forEach((el) => {
@@ -121,7 +125,7 @@
     return `<div class="hcard st-${it.state}${it.wide ? " wide" : ""}" data-name="${esc(it.name)}">
       <div class="hc-head"><span class="hc-ico">${ICON[it.kind] || "•"}</span><span class="hc-name">${esc(it.name)}</span>
         <span class="hc-state">${STATE[it.state] || "—"}</span><button class="hc-hist" title="History and graphs" aria-label="History">📈</button></div>
-      ${big}<div class="hc-text">${esc(it.supplies ? it.summary : it.text)}</div>${supplies(it)}${controls(it)}${footer(it)}</div>`;
+      ${big}<div class="hc-text">${esc(it.supplies ? it.summary : it.text)}</div>${supplies(it)}${it.state === "noaccess" ? "" : controls(it)}${footer(it)}</div>`;
   }
 
   // as many 360 px columns as fit (the HOME view may be hidden: then use the window's width)
