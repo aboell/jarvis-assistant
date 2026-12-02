@@ -527,7 +527,7 @@ you. SCAN THIS NETWORK listens a few seconds for devices announcing themselves (
 Home and phones do) and asks each its name: Rokus, Google / Android TVs, Google and Nest speakers, Bose
 SoundTouch, printers and Lutron bridges. Other things it hears (HomeKit, Hue, Sonos, smart TVs) are listed
 as found but not supported yet. Announcements don't cross routers, so for devices on a separate network
-(an IoT network) type its address range (`192.168.3.0/24`, private ranges of up to 256 addresses) or one
+(an IoT network) type its address range (`192.168.20.0/24`, private ranges of up to 256 addresses) or one
 address: those are checked on the few ports these devices answer on. A range check makes many connections
 in a few seconds, which a firewall with intrusion prevention may notice. Tick the devices, name them, and
 ADD (it asks first, keeps a backup of `config.toml`, skips ones already there), then restart. The same

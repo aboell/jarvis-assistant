@@ -42,10 +42,10 @@
       <div class="su-row"><button class="btn" id="ha-scan" ${busy ? "disabled" : ""}>SCAN THIS NETWORK</button>
         <span class="su-note">Listens a few seconds for devices announcing themselves (TVs, speakers, printers, Lutron).</span></div>
       <div class="su-row ha-more">
-        <input class="cfg-in" id="ha-range" value="${esc(rangeVal)}" placeholder="Address range, e.g. 192.168.3.0/24" spellcheck="false"
+        <input class="cfg-in" id="ha-range" value="${esc(rangeVal)}" placeholder="Address range, e.g. 192.168.20.0/24" spellcheck="false"
           title="${networks.length ? esc("This PC's network: " + networks.join(", ")) : "A private range of up to 256 addresses"}">
         <button class="btn" id="ha-range-go" ${busy ? "disabled" : ""}>SCAN RANGE</button>
-        <input class="cfg-in" id="ha-host" value="${esc(hostVal)}" placeholder="One address, e.g. 192.168.3.40" spellcheck="false">
+        <input class="cfg-in" id="ha-host" value="${esc(hostVal)}" placeholder="One address, e.g. 192.168.20.40" spellcheck="false">
         <button class="btn" id="ha-host-go" ${busy ? "disabled" : ""}>CHECK</button></div>
       <p class="su-note">Devices on a separate network (an IoT network behind your router) don't show up in a
         network scan: scan their address range or check an address instead.</p>

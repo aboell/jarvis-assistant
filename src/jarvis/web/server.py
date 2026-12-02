@@ -380,8 +380,8 @@ class WebServer:
         return (tomllib.loads(text) if text else {}).get("home") or {}
 
     async def home_scan_post(self, request):
-        """+ ADD DEVICES: {} = listen for devices on this network; {"range": "192.168.3.0/24"} = check an
-        address range; {"host": "192.168.3.40"} = one address. Read-only; plus the cloud accounts' state."""
+        """+ ADD DEVICES: {} = listen for devices on this network; {"range": "192.168.20.0/24"} = check an
+        address range; {"host": "192.168.20.40"} = one address. Read-only; plus the cloud accounts' state."""
         from .. import home_scan
 
         body = await request.json() if request.can_read_body else {}

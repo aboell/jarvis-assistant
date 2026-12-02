@@ -2,7 +2,7 @@
 
 * scan(): listens for devices announcing themselves on this network (mDNS / DNS-SD, as Google Home and
   phones do, and SSDP, as Roku does) for a few seconds, then asks each one its name. Read-only.
-* scan_range("192.168.3.0/24"): for devices on another network segment (an IoT network: announcements
+* scan_range("192.168.20.0/24"): for devices on another network segment (an IoT network: announcements
   don't cross routers), checks each address of a private range on the few ports these devices use.
 * probe(host): what's at one address.
 * add(devices): appends the chosen ones to [[home.devices]] in config.toml (backup kept, comments kept).
