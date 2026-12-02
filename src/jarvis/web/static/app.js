@@ -41,6 +41,27 @@
     return `${n.toFixed(n >= 100 || i === 0 ? 0 : 1)} ${u[i]}`;
   };
   J.fmtBytes = fmtBytes; J.esc = esc;
+
+  // web addresses in help text ("a token from connect-pat.lgthinq.com"): links that open in the default
+  // browser, in a new tab (POST /api/open_url). Not inside e-mail addresses; example.com etc. stay text.
+  const WEB_RX = /(?<![@\w./-])((?:https?:\/\/)?(?:[a-z0-9-]+\.)+(?:com|net|org|io|dev|ai|app|co|us|gov|edu|tv|me)(?![a-z0-9-])(?::\d+)?(?:\/[^\s<>"')\]]*)?)/gi;
+  J.linkify = (text) => esc(text).replace(WEB_RX, (m) => {
+    let tail = "";
+    while (/[.,;:!?]$/.test(m)) { tail = m.slice(-1) + tail; m = m.slice(0, -1); }
+    const href = /^https?:/i.test(m) ? m : `https://${m}`;
+    const host = href.replace(/^https?:\/\//i, "").split(/[/:]/)[0].toLowerCase();
+    if (/(^|\.)example\.(com|net|org)$/.test(host)) return m + tail;
+    return `<a class="ext" href="${href}" data-ext target="_blank" rel="noopener" title="Open in your browser">${m}</a>${tail}`;
+  });
+  document.addEventListener("click", async (e) => {
+    const a = e.target.closest && e.target.closest("a[data-ext]");
+    if (!a) return;
+    e.preventDefault();
+    try {
+      const r = await api("/api/open_url", { url: a.href });
+      if (!r.ok) throw new Error(r.error || "not opened");
+    } catch { window.open(a.href, "_blank", "noopener"); }
+  });
   const timeStr = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
   // ------------------------------------------------------------------ tabs

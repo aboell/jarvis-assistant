@@ -156,6 +156,7 @@ class WebServer:
             web.get("/api/llm/models", self.llm_models),
             web.post("/api/llm/grow", self.llm_grow),
             web.post("/api/quit", self.quit_post),
+            web.post("/api/open_url", self.open_url_post),
             web.post("/api/home/scan", self.home_scan_post),
             web.post("/api/home/add", self.home_add_post),
             web.post("/api/home/check", self.home_check_post),
@@ -479,6 +480,21 @@ class WebServer:
             return web.json_response({"ok": False, "error": str(e)}, status=400)
         res["can_restart"] = restart.available()
         return web.json_response(res)
+
+    async def open_url_post(self, request):
+        """A web address in the HUD's help text: open it in this PC's default browser, in a new tab."""
+        import urllib.parse
+        import webbrowser
+
+        if not self._origin_ok(request):
+            return web.json_response({"error": "forbidden"}, status=403)
+        body = await request.json() if request.can_read_body else {}
+        url = str(body.get("url") or "").strip()
+        p = urllib.parse.urlsplit(url)
+        if p.scheme not in ("http", "https") or not p.hostname or len(url) > 2000 or any(c.isspace() for c in url):
+            return web.json_response({"ok": False, "error": "Only http and https web addresses can be opened."})
+        ok = await asyncio.to_thread(webbrowser.open_new_tab, url)
+        return web.json_response({"ok": bool(ok)})
 
     async def quit_post(self, request):
         """QUIT: stop Jarvis completely (the page confirmed it). Exit handlers run first, so an SSH

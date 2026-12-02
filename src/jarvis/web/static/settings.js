@@ -5,6 +5,7 @@
 (() => {
   const J = window.JARVIS;
   const $ = (id) => document.getElementById(id);
+  const link = (s) => (J.linkify || esc)(s);            // web addresses in help open in the browser
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const nav = $("cfg-nav"), body = $("cfg-body"), status = $("cfg-status"), search = $("cfg-search");
   const saveBtn = $("cfg-save"), discardBtn = $("cfg-discard"), rawBtn = $("cfg-raw-btn"), restartBtn = $("cfg-restart");
@@ -105,7 +106,7 @@
       <div class="cfg-key">${esc(key)}${k === "secret" ? ` <span class="cfg-tag">SECRET</span>` : ""}
         ${opts.removable ? `<button class="cfg-x" data-rm="${id}" title="Remove this setting from config.toml">×</button>` : ""}</div>
       <div class="cfg-val">${input}</div>
-      ${help ? `<div class="cfg-help">${esc(help)}</div>` : ""}${ov}</div>`;
+      ${help ? `<div class="cfg-help">${link(help)}</div>` : ""}${ov}</div>`;
   }
 
   function unsetHtml(id, f) {
@@ -113,7 +114,7 @@
       <div class="cfg-key">${esc(f.key)}</div>
       <div class="cfg-val"><span class="cfg-def">${f.default === "" ? "(empty)" : esc(tomlOf(f.default))}</span>
         <button class="cfg-link" data-set="${id}">set</button></div>
-      ${f.help ? `<div class="cfg-help">${esc(f.help)}</div>` : ""}</div>`;
+      ${f.help ? `<div class="cfg-help">${link(f.help)}</div>` : ""}</div>`;
   }
 
   // every input on screen maps to a place in `work`
@@ -163,7 +164,7 @@
     const sec = sections().find((s) => s.key === current) || sections()[0];
     if (!sec) { body.innerHTML = `<div class="cfg-empty">No settings.</div>`; return; }
     current = sec.key;
-    const head = `<div class="cfg-head"><h3>${esc(title(sec))}</h3>${sec.help ? `<p class="cfg-help">${esc(sec.help)}</p>` : ""}</div>`;
+    const head = `<div class="cfg-head"><h3>${esc(title(sec))}</h3>${sec.help ? `<p class="cfg-help">${link(sec.help)}</p>` : ""}</div>`;
     const v = getAt(sec.parts);
     if (v === undefined || (sec.array && Array.isArray(v) && !v.length)) {
       body.innerHTML = head + `<div class="cfg-absent">Not in your config.toml.
@@ -429,7 +430,7 @@
     const g = guide, r = g.result;
     const here = current === g.section;
     const steps = [
-      here ? (g.field ? `Fill in <b>${esc(g.field)}</b> (highlighted below)${g.how && g.how !== g.command ? `: ${esc(g.how)}` : ""}.`
+      here ? (g.field ? `Fill in <b>${esc(g.field)}</b> (highlighted below)${g.how && g.how !== g.command ? `: ${link(g.how)}` : ""}.`
                       : `Its section, <b>${esc(g.section)}</b>, is below: nothing has to be filled in there.`)
            : `Go back to <button class="cfg-link" data-guide-go>${esc(g.section)}</button>.`,
       "SAVE (the button below does it for you).",

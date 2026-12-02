@@ -832,6 +832,8 @@ select.cfg-in { width: auto; }
   text-align: right; max-width: 55%; overflow-wrap: anywhere; }
 .ha-go b { color: #ffd84a; letter-spacing: .1em; white-space: nowrap; }
 .ha-go.warn { color: var(--amber); }
+a.ext { color: var(--cyan); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+a.ext:hover { color: var(--cyan-soft); }
 .ha-go:hover, .ha-go:focus-visible { color: var(--text); }
 .ha-go:hover b { text-decoration: underline; }
 .ha-acc-end { display: flex; gap: 10px; align-items: center; }

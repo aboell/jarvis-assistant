@@ -5,6 +5,7 @@
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const NAME = J.name || "Jarvis";
+  const link = (s) => (J.linkify || esc)(s);          // web addresses open in the browser
   const veil = $("homeadd"), body = $("ha-body"), msg = $("ha-msg"), addBtn = $("ha-add"), restartBtn = $("ha-restart");
   const KIND = { roku: "ROKU", androidtv: "GOOGLE TV", cast: "SPEAKER", bose: "BOSE", printer: "PRINTER", lutron: "LUTRON" };
   let found = [], accounts = [], busy = false, added = false;
@@ -65,15 +66,18 @@
             ? `<span class="ha-acc-end">${a.checkable ? `<button class="cfg-link" data-check="${i}" title="Try it now with the saved settings">check</button>` : ""}
                  <button class="cfg-link" data-go="${i}" title="Open its settings">settings</button>
                  <span class="ha-tag ok">SUCCESSFULLY SET UP</span></span>`
-            : `<button class="ha-go${a.state === "missing" ? "" : " warn"}" data-go="${i}" title="Open SETTINGS at [${esc(a.section)}]">${
+            : `<div class="ha-go${a.state === "missing" ? "" : " warn"}" role="button" tabindex="0" data-go="${i}" title="Open SETTINGS at [${esc(a.section)}]">${
                 a.state === "signin" ? `Set up, but not signed in yet${a.command ? `: run ${esc(a.command)}` : ""} <b>→ SIGN IN</b>`
-                : a.state === "noaccess" ? `Can't reach it: ${esc(a.problem)} <b>→ FIX</b>`
-                : `Needs ${esc(a.how)} <b>→ SET UP</b>`}</button>`}</div>`).join("")}</div>` : ""}`;
+                : a.state === "noaccess" ? `Can't reach it: ${link(a.problem)} <b>→ FIX</b>`
+                : `Needs ${link(a.how)} <b>→ SET UP</b>`}</div>`}</div>`).join("")}</div>` : ""}`;
     body.querySelectorAll("[data-on]").forEach((c) => c.onchange = () => { pick.get(+c.dataset.on).on = c.checked; count(); });
     body.querySelectorAll("[data-name]").forEach((n) => n.oninput = () => {
       const p = pick.get(+n.dataset.name); p.name = n.value; if (n.value.trim()) { p.on = true; const c = body.querySelector(`[data-on="${n.dataset.name}"]`); if (c) c.checked = true; } count();
     });
-    body.querySelectorAll("[data-go]").forEach((b) => b.onclick = () => {
+    body.querySelectorAll("[data-go]").forEach((b) => b.onclick = b.onkeydown = (e) => {
+      if (e.type === "keydown" && e.key !== "Enter" && e.key !== " ") return;
+      if (e.target.closest("a[data-ext]")) return;          // a web address in the text: it opens in the browser
+      e.preventDefault();
       const a = accounts[+b.dataset.go];
       if (!J.openSettings) return;
       veil.hidden = true;

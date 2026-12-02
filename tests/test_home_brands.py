@@ -1,6 +1,7 @@
 """The home brand registry: every brand's BRAND declaration is complete, and a brand plugged in through the
 registry alone is found, controlled, described, grouped, prefetched, listed on the HUD and in + ADD DEVICES."""
 
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -364,3 +365,32 @@ def test_account_states_for_add_devices(monkeypatch):
     h.fail(FLAKY, "refused")
     acc = home_scan.accounts({"glowco": {"api_key": "k"}})[0]
     assert acc["state"] == "noaccess" and "refused" in acc["problem"] and not acc["configured"]
+
+
+def test_open_url_opens_only_web_addresses(monkeypatch):
+    import asyncio
+    import webbrowser
+
+    from jarvis.web import server as srv
+
+    opened = []
+    monkeypatch.setattr(webbrowser, "open_new_tab", lambda url: opened.append(url) or True)
+    s = object.__new__(srv.WebServer)
+    s._origin_ok = lambda request: True
+
+    class Req:
+        can_read_body = True
+
+        def __init__(self, body):
+            self.body = body
+
+        async def json(self):
+            return self.body
+
+    def call(url):
+        return json.loads(asyncio.run(s.open_url_post(Req({"url": url}))).text)
+
+    assert call("https://connect-pat.lgthinq.com")["ok"] and opened == ["https://connect-pat.lgthinq.com"]
+    for bad in ("file:///C:/Windows/System32/calc.exe", "javascript:alert(1)", "https://", "https://a b.com", ""):
+        assert call(bad)["ok"] is False
+    assert opened == ["https://connect-pat.lgthinq.com"]
