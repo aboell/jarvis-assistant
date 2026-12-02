@@ -68,7 +68,7 @@ class Hub:
 class Controller:
     """Settings and commands shared by the web UI and the voice loop."""
 
-    MODES = ("auto", "server", "local", "claude", "chatgpt")
+    MODES = ("auto", "server", "local", "claude", "chatgpt", "remote_jarvis")
 
     def __init__(self, hub: Hub, voice_enabled: bool):
         self.hub = hub
@@ -145,6 +145,7 @@ class Controller:
             "claude_fast": bool(self.agent and self.agent.claude and self.agent.claude.fast),
             "claude_fast_spent": round(self.agent.claude.fast_spent, 4) if (self.agent and self.agent.claude) else 0,
             "chatgpt_available": bool(self.agent and getattr(self.agent, "chatgpt", None)),
+            "remote_jarvis_available": bool(self.agent and getattr(self.agent, "remote_jarvis", None)),
             "order": [t for t in getattr(self.agent, "order", ["local"])
                       if t == "local" or getattr(self.agent, t, None)] if self.agent else ["local"],
             "mic": self.mic_enabled.is_set(),
@@ -158,6 +159,8 @@ class Controller:
                 self.hub.publish({"type": "notice", "text": "Claude isn't enabled ([llm.claude] in config.toml)."})
             elif data["mode"] == "chatgpt" and not (self.agent and getattr(self.agent, "chatgpt", None)):
                 self.hub.publish({"type": "notice", "text": "ChatGPT isn't enabled ([llm.chatgpt] in config.toml)."})
+            elif data["mode"] == "remote_jarvis" and not (self.agent and getattr(self.agent, "remote_jarvis", None)):
+                self.hub.publish({"type": "notice", "text": "Remote Jarvis isn't enabled ([llm.remote_jarvis] in config.toml)."})
             else:
                 self.mode = data["mode"]
             if self.agent is not None:

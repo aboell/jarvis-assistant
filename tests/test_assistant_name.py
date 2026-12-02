@@ -47,7 +47,7 @@ def test_hud_page_uses_name_and_wake_phrase_safely(monkeypatch):
     s.token, s.launch = "tok", "abc"
     s.cfg = types.SimpleNamespace(assistant=types.SimpleNamespace(name='Fri"day <b>'))
     html = asyncio.run(srv.WebServer.index(s, None)).text
-    assert "Jarvis" not in html.split("<body>", 1)[1].replace("Start-Jarvis", "")   # visible text follows the name
+    assert "Jarvis" not in html.split("<body>", 1)[1].replace("Start-Jarvis", "").replace("REMOTE JARVIS", "").replace("Remote Jarvis", "")   # visible text follows the name
     assert 'name: "Fri\\"day <b>", wake: "Hey Friday"' in html                     # a valid JS string
     assert "QUIT FRI&quot;DAY &lt;B&gt;" in html and "Hey Friday" in html             # escaped in the page
     body = html.split("<body>", 1)[1]

@@ -262,7 +262,7 @@
     let who = { user: meta.source === "web" ? "YOU · TYPED" : meta.source === "car" ? "YOU · CAR" : "YOU", assistant: (J.name || "JARVIS").toUpperCase(), notice: "SYSTEM", reminder: "REMINDER" }[kind] || kind.toUpperCase();
     let chip = "";
     if (kind === "assistant" && meta.backend) {
-      const tag = { fallback: ["local", "LOCAL"], claude: ["claude", "CLAUDE"], chatgpt: ["claude", "CHATGPT"], system: ["", "ROUTING"] }[meta.backend] || ["", "SERVER"];
+      const tag = { fallback: ["local", "LOCAL"], claude: ["claude", "CLAUDE"], chatgpt: ["claude", "CHATGPT"], remote_jarvis: ["claude", "REMOTE JARVIS"], system: ["", "ROUTING"] }[meta.backend] || ["", "SERVER"];
       chip = `<span class="chip ${tag[0]}">${tag[1]}${meta.seconds ? " · " + meta.seconds + "s" : ""}</span>`;
     }
     el.innerHTML = `<div class="who">${who}<span>${t}</span>${chip}</div><div class="body">${kind === "assistant" ? md(text) : esc(text)}</div>`;
@@ -330,8 +330,9 @@
       b.classList.toggle("on", b.dataset.mode === settings.mode);
       if (b.dataset.mode === "claude") b.disabled = !settings.claude_available;
       if (b.dataset.mode === "chatgpt") b.hidden = !settings.chatgpt_available;    // shown only when enabled
+      if (b.dataset.mode === "remote_jarvis") b.hidden = !settings.remote_jarvis_available;
     });
-    const ORDER_NAME = { local: "YOUR MODELS", claude: "CLAUDE", chatgpt: "CHATGPT" };
+    const ORDER_NAME = { local: "YOUR MODELS", claude: "CLAUDE", chatgpt: "CHATGPT", remote_jarvis: "REMOTE JARVIS" };
     const order = settings.order || ["local"];
     $("auto-order").textContent = order.length > 1 ? `AUTO ORDER: ${order.map((t) => ORDER_NAME[t] || t).join(" → ")}` : "";
     $("claude-first-toggle").checked = !!settings.claude_first;
@@ -360,7 +361,7 @@
   // collapsed INTELLIGENCE: the routing mode and the model in use
   function renderIntelMini() {
     const b = backendState.find((x) => x.active)
-      || backendState.find((x) => x.name === ({ server: "primary", local: "fallback", claude: "claude", chatgpt: "chatgpt" }[settings.mode] || "primary"));
+      || backendState.find((x) => x.name === ({ server: "primary", local: "fallback", claude: "claude", chatgpt: "chatgpt", remote_jarvis: "remote_jarvis" }[settings.mode] || "primary"));
     const st = b ? (STATUS_DOT[b.status] || "") : "";
     $("intel-mini").innerHTML = `<div class="intel-line"><span class="mode">${esc((settings.mode || "auto").toUpperCase())}</span>`
       + (b ? `<span class="dot ${st}"></span><span class="model">${esc(b.label || LABEL[b.name] || b.name)}<small>${esc(b.model || "")}</small></span>` : `<span class="model"><small>…</small></span>`)
@@ -395,7 +396,7 @@
   $("speak-toggle").addEventListener("change", (e) => changeSettings({ speak: e.target.checked }));
 
   const STATUS_DOT = { online: "ok", active: "ok", busy: "warn", slow: "warn", missing: "bad", offline: "bad" };
-  const LABEL = { primary: "AI SERVER", fallback: "THIS PC", claude: "CLAUDE", chatgpt: "CHATGPT" };
+  const LABEL = { primary: "AI SERVER", fallback: "THIS PC", claude: "CLAUDE", chatgpt: "CHATGPT", remote_jarvis: "REMOTE JARVIS" };
   let backendState = [];
   const SHORT = { online: "", busy: "busy elsewhere", slow: "slow to respond", offline: "unreachable", missing: "model not found" };
   function renderBackends() {

@@ -123,7 +123,7 @@ def backend_label(base_url: str, tunnel: dict | None = None) -> str:
     return f"{KNOWN_PORTS.get(port, 'AI SERVER')} · {where}"
 
 
-TIERS = ("local", "claude", "chatgpt")
+TIERS = ("local", "claude", "chatgpt", "remote_jarvis")
 
 
 def auto_order(llm) -> list[str]:
@@ -137,7 +137,7 @@ def auto_order(llm) -> list[str]:
                 out.append(t)
         return out or ["local"]
     first, after = [], []
-    for name in ("claude", "chatgpt"):
+    for name in ("claude", "chatgpt", "remote_jarvis"):
         conf = getattr(llm, name, {}) or {}
         if not conf.get("enabled"):
             continue
@@ -212,6 +212,13 @@ class Agent:
             from .chatgpt_codex import CodexChatGPT
 
             self.chatgpt = CodexChatGPT(gc, tools, on_tool=lambda n, a, r: self.on_tool and self.on_tool(n, a, r))
+        # Optional Remote Jarvis: another Jarvis's remote API answers ([llm.remote_jarvis]). Opt-in only.
+        self.remote_jarvis = None
+        rj = cfg.llm.remote_jarvis
+        if rj.get("enabled"):
+            from .remote_jarvis import RemoteJarvis
+
+            self.remote_jarvis = RemoteJarvis(rj)
         # AUTO: which AI to try first, then next ([llm] order); "local" = the AI server + its fallback
         self.order = auto_order(cfg.llm)
 
@@ -583,6 +590,11 @@ class Agent:
             out.append({"name": "chatgpt", "model": f"{self.chatgpt.label} (plan)", "label": "CHATGPT",
                         "status": st["status"], "detail": st["detail"],
                         "active": self.last_backend == "chatgpt"})
+        if self.remote_jarvis:
+            st = self.remote_jarvis.status()
+            out.append({"name": "remote_jarvis", "model": st["detail"], "label": "REMOTE JARVIS",
+                        "status": st["status"], "detail": st["detail"],
+                        "active": self.last_backend == "remote_jarvis"})
         return out
 
     def _primary_busy_elsewhere(self) -> str | None:
@@ -857,6 +869,8 @@ class Agent:
             return self._ask_claude(on_text)
         if self.mode == "chatgpt" and self.chatgpt:
             return self._ask_chatgpt(on_text)
+        if self.mode == "remote_jarvis" and self.remote_jarvis:
+            return self._ask_remote_jarvis(on_text)
         after: list[str] = []
         if self.mode == "auto":
             # AUTO: the tiers before "local" in [llm] order, then the local models, then the ones after
@@ -1020,17 +1034,36 @@ class Agent:
         seen.add((name, _norm_args(args)))
 
     def _cloud_chain(self, tiers: list[str], on_text, last_resort: bool) -> str | None:
-        """Ask Claude / ChatGPT in the given order until one answers. None if all failed, unless
+        """Ask Claude / ChatGPT / Remote Jarvis in the given order until one answers. None if all failed, unless
         `last_resort`: then the last one's "I couldn't reach ..." reply is returned."""
         tiers = [t for t in tiers if t != "local" and self._tier_ready(t)]
         for i, t in enumerate(tiers):
             final = last_resort and i == len(tiers) - 1
-            ask = self._ask_claude if t == "claude" else self._ask_chatgpt
+            ask = {"claude": self._ask_claude, "chatgpt": self._ask_chatgpt,
+                   "remote_jarvis": self._ask_remote_jarvis}[t]
             try:
                 return ask(on_text, raise_errors=not final)
             except Exception as e:  # noqa: BLE001
                 log.warning("%s unavailable (%s); trying the next in the AUTO order", t, e)
         return None
+
+    def _ask_remote_jarvis(self, on_text, raise_errors: bool = False) -> str:
+        """Answer the pending user turn with another Jarvis (its remote API): what the user said goes as is."""
+        rj = self.remote_jarvis
+        self._emit({"type": "backend", "name": "remote_jarvis", "model": rj.label, "status": "active"})
+        try:
+            reply = rj.ask(self.tools.turn_text or self.history[-1]["content"], on_text)
+            self.last_backend = "remote_jarvis"
+        except Exception as e:
+            log.warning("Remote Jarvis failed: %s", e)
+            self._emit({"type": "backend", "name": "remote_jarvis", "status": "offline", "detail": str(e)[:160]})
+            if raise_errors:
+                raise
+            self.last_backend = "remote_jarvis"
+            reply = f"I couldn't reach the other Jarvis: {str(e)[:160]}"
+        self.tools.declined = False
+        self.history.append({"role": "assistant", "content": reply})
+        return reply
 
     def _ask_chatgpt(self, on_text, raise_errors: bool = False) -> str:
         """Answer the pending user turn with ChatGPT (the user's plan via the Codex CLI)."""

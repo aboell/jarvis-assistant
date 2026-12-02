@@ -28,10 +28,12 @@ allow_non_local_llm = false
 reasoning_effort = "none"
 
 # AUTO's order: which AI to ask first, and which next if it fails or isn't available. "local" is your own
-# model server (base_url, plus [llm.fallback] if set), "claude" is [llm.claude], "chatgpt" is [llm.chatgpt].
+# model server (base_url, plus [llm.fallback] if set), "claude" is [llm.claude], "chatgpt" is [llm.chatgpt],
+# "remote_jarvis" is [llm.remote_jarvis] (another Jarvis on your network answers).
 # Ones not enabled are skipped; leave one out to never use it in AUTO (you can still pick it in the HUD).
 #   ["local", "claude", "chatgpt"]: your own models first, the cloud only when they're unavailable
 #   ["claude", "local"]: Claude first for speed and quality, your models as backup
+#   ["remote_jarvis", "local"]: the Jarvis at home first, this PC's own setup when it can't be reached
 order = ["local", "claude", "chatgpt"]
 
 # With [llm.fallback] set: if the main server hasn't started answering within
@@ -79,6 +81,20 @@ ollama_context = 0
 # model = ""                # "" = Codex's default for your plan, or a model name Codex lists
 # reasoning_effort = "low"  # minimal / low / medium / high: low keeps spoken answers quick
 # timeout = 150
+
+# Optional Remote Jarvis: pass questions to another Jarvis (e.g. this laptop to the desktop at home). That
+# Jarvis answers with everything it has (its AI, home devices, email, calendar, memory, routes); the reply is
+# shown and spoken here. Pick REMOTE JARVIS in the HUD, or add "remote_jarvis" to order above.
+# On the other Jarvis: turn on [remote], with this PC's network in its allow list, and copy its key here.
+# Check the connection first: python scripts/remote_check.py --url <url> --key <key>
+# Its remote conversation keeps the thread (say "yes" here to confirm a read-back such as sending an email);
+# actions on that PC itself (opening an app, music) happen there. Only your network or a VPN, never the
+# public internet.
+# [llm.remote_jarvis]
+# enabled = true
+# url = "http://192.168.1.20:8765"   # the other Jarvis's [remote] host and port
+# key = ""                           # the other Jarvis's [remote] key
+# timeout = 120                      # seconds to wait for an answer
 [assistant]
 # The assistant's name: how it introduces itself, and what the HUD and its messages call it. The wake word
 # stays "Hey Jarvis" unless you also train one for the new name ([voice] wake_word, docs/wake-word.md).
@@ -358,12 +374,15 @@ travel = ["https://rss.nytimes.com/services/xml/rss/nyt/Travel.xml"]
 #     allow = ["192.168.1.0/24"] (your network)
 #   away from home: over a VPN such as WireGuard, never straight from the internet:
 #     host = this PC's VPN address (e.g. "10.0.0.2"), allow = ["10.0.0.0/24"]
+#   both: host = ["10.0.0.2", "192.168.1.20"], allow = ["10.0.0.0/24", "192.168.1.0/24"] (each address
+#     starts on its own; one whose VPN isn't up yet is retried every 30 s)
 # Windows asks once whether Python may accept connections: allow it on private networks (the network must
 # be set to Private, not Public). Test it from the other device: python scripts/remote_check.py --help
 # The requests it understands are listed at the top of src/jarvis/web/remote.py.
 [remote]
 enabled = false
-host = ""                      # this PC's address on the network the other devices use (it listens there only)
+host = []                      # this PC's address(es) on the network(s) the other devices use (it listens
+                               #   there only), e.g. ["192.168.1.20"], or ["10.0.0.2", "192.168.1.20"] for both
 port = 8765
 allow = []                     # networks allowed to connect, e.g. ["192.168.1.0/24"]
 key = ""                       # 32+ random characters, a password the other devices send. Make one:

@@ -124,8 +124,10 @@ def run_web(cfg, voice: bool = True, wake: bool = True, overlay: bool = False,
         from .remote import RemoteServer
 
         try:
-            RemoteServer(cfg, ctl, hub, remote).start()
-            console.print(f"[bold cyan]Remote API:[/] http://{remote.get('host')}:{remote.get('port', 8765)}/v1/  "
+            srv = RemoteServer(cfg, ctl, hub, remote)
+            srv.start()
+            where = ", ".join(f"http://{h}:{srv.port}/v1/" for h in srv.hosts)
+            console.print(f"[bold cyan]Remote API:[/] {where}  "
                           f"[dim](only {', '.join(remote.get('allow', []))}, key required)[/]")
         except Exception as e:
             log.error("remote API not started: %s", e)

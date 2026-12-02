@@ -57,6 +57,9 @@ class LLMConfig:
     # (no API key; counts against plan usage limits):
     # {"enabled": true, "model": "", "reasoning_effort": "low"}
     chatgpt: dict = field(default_factory=dict)
+    # Optional Remote Jarvis: another Jarvis (its [remote] API) answers:
+    # {"enabled": true, "url": "http://192.168.1.20:8765", "key": "<its [remote] key>", "timeout": 120}
+    remote_jarvis: dict = field(default_factory=dict)
 
 
 @dataclass

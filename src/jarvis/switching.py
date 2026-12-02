@@ -69,8 +69,10 @@ def describe(agent) -> str:
         return f"I'm using Claude {agent.claude.model.capitalize()}."
     if mode == "chatgpt" and getattr(agent, "chatgpt", None):
         return "I'm using ChatGPT."
+    if mode == "remote_jarvis" and getattr(agent, "remote_jarvis", None):
+        return "I'm passing questions to Remote Jarvis."
     if mode == "auto":
-        names = {"local": "your own models", "claude": "Claude", "chatgpt": "ChatGPT"}
+        names = {"local": "your own models", "claude": "Claude", "chatgpt": "ChatGPT", "remote_jarvis": "Remote Jarvis"}
         order = [names[t] for t in getattr(agent, "order", ["local"])
                  if t in names and (t == "local" or getattr(agent, t, None))]
         if len(order) <= 1:

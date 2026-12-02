@@ -120,6 +120,19 @@ Claude). `reasoning_effort = "low"`
 keeps spoken answers quick. Each question starts Codex afresh, so expect a few
 seconds more than Claude's warm session. SETUP offers it as an AI choice.
 
+**Remote Jarvis (another Jarvis answers).** `[llm.remote_jarvis]` passes questions to another Jarvis on
+your network, e.g. from a laptop to the desktop at home. That Jarvis answers with everything it has (its
+AI, home devices, email, calendar, memory, routes), and the reply is shown and spoken here. On the other
+Jarvis turn on `[remote]` with this PC's network in its `allow` list; here set `url` (its `host` and
+`port`, e.g. `http://192.168.1.20:8765`) and its `key`. Check the connection first with
+`python scripts/remote_check.py --url <url> --key <key>`. Then pick **REMOTE JARVIS** in the HUD (the
+Intelligence panel shows whether it's reachable), or put it in the AUTO order: `order = ["remote_jarvis",
+"local"]` asks the Jarvis at home first and falls back to this PC's own setup when it can't be reached
+(away from home without the VPN). Questions go to the other Jarvis's remote conversation, so it keeps the
+thread and a read-back ("send this email?") is confirmed by saying "yes" here; actions on that PC itself
+(opening an app, music) happen there. What you said is sent as is; only addresses on your network or a VPN
+are used, never the public internet.
+
 **Sharing the server GPU.** Ollama there keeps one model loaded and runs one
 request at a time, and other jobs use it too. Jarvis therefore:
 
@@ -286,6 +299,9 @@ in `allow` **and** carry `Authorization: Bearer <key>` (the 32+ character key in
   (e.g. `["192.168.1.0/24"]`).
 - **Away from home:** over a VPN such as WireGuard (never open it to the internet): `host` = this PC's VPN
   address, `allow` = the VPN's network. If the tunnel is down at start, Jarvis retries every 30 s.
+- **Both:** `host` can be a list, e.g. `["10.0.0.2", "192.168.1.20"]` with `allow = ["10.0.0.0/24",
+  "192.168.1.0/24"]`. Each address starts on its own, so a VPN that isn't up yet doesn't hold up the home
+  network; every request still needs an allowed network and the key, whichever address it arrives on.
 - **Windows Firewall:** the first time, Windows asks whether Python may accept connections; allow it on
   private networks (the network must be set to Private). A firewall rule for just that port and network is
   tighter still.

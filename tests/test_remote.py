@@ -628,3 +628,28 @@ def test_trip_endpoint():
     st, out = call(port, "/v1/trip", {"destination": "Peoria", "location": loc})
     assert st == 503 and out["error"] == "Jarvis is still starting."
     srv.ctl.agent = desk
+
+
+def test_listens_on_several_addresses_and_a_missing_one_waits():
+    """host as a list: every address answers; one that isn't on this PC (a VPN that's down) doesn't block them."""
+    import time as _t
+    import urllib.request as _u
+
+    port = free_port()
+    hub = Hub()
+    ctl = Controller(hub, voice_enabled=False)
+    srv = RemoteServer(SimpleNamespace(assistant=SimpleNamespace(name="Jarvis")), ctl, hub,
+                       {"host": ["127.0.0.1", "127.0.0.2", "10.255.255.254"], "port": port,
+                        "allow": ["127.0.0.0/8"], "key": "k" * 40})
+    assert srv.hosts == ["127.0.0.1", "127.0.0.2", "10.255.255.254"] and srv.host == "127.0.0.1"
+    srv.start()
+    end = _t.time() + 10
+    while _t.time() < end and len(getattr(srv, "listening", [])) < 2:
+        _t.sleep(0.1)
+    assert sorted(srv.listening) == ["127.0.0.1", "127.0.0.2"]
+    for h in ("127.0.0.1", "127.0.0.2"):
+        req = _u.Request(f"http://{h}:{port}/v1/ping", headers={"Authorization": "Bearer " + "k" * 40})
+        with _u.urlopen(req, timeout=5) as r:
+            assert r.status == 200
+    one = RemoteServer(None, None, None, {"host": "127.0.0.1", "allow": ["127.0.0.0/8"], "key": "k" * 40})
+    assert one.hosts == ["127.0.0.1"]                                   # a single address still works

@@ -117,7 +117,10 @@ DRIVING_NOTE = " The user is driving: keep answers short."
 class RemoteServer:
     def __init__(self, cfg, ctl, hub, settings: dict):
         self.cfg, self.ctl, self.hub = cfg, ctl, hub
-        self.host = str(settings.get("host", "")).strip()
+        # one address or several (e.g. ["100.64.0.2", "192.168.1.20"]: a VPN and the home network)
+        h = settings.get("host", "")
+        self.hosts = [s for s in (str(x).strip() for x in (h if isinstance(h, (list, tuple)) else [h])) if s]
+        self.host = self.hosts[0] if self.hosts else ""
         self.port = int(settings.get("port", 8765))
         self.networks = [ipaddress.ip_network(n, strict=False) for n in settings.get("allow", [])]
         self.key = str(settings.get("key", ""))
@@ -136,8 +139,8 @@ class RemoteServer:
         self._stt = None
         self._lock = threading.Lock()
         self._last_seen: dict[str, float] = {}
-        if not self.host or not self.networks or len(self.key) < 32:
-            raise ValueError("[remote] needs host, allow (subnets) and a key of 32+ characters")
+        if not self.hosts or not self.networks or len(self.key) < 32:
+            raise ValueError("[remote] needs host (one address or a list), allow (subnets) and a key of 32+ characters")
 
     # ------------------------------------------------------------ lifecycle
     def start(self) -> None:
@@ -181,15 +184,23 @@ class RemoteServer:
         ])
         runner = web.AppRunner(app, access_log=None)
         loop.run_until_complete(runner.setup())
-        while True:   # the WireGuard interface may not be up yet: keep trying
-            try:
-                loop.run_until_complete(web.TCPSite(runner, self.host, self.port).start())
-                break
-            except OSError as e:
-                log.warning("remote API can't listen on %s:%d yet (%s); retrying in 30 s", self.host, self.port, e)
-                time.sleep(30)
-        log.info("Remote API on http://%s:%d (allowed: %s)", self.host, self.port,
-                 ", ".join(map(str, self.networks)))
+        self.listening: list[str] = []
+
+        async def listen(host: str) -> None:
+            # each address on its own: a VPN interface that isn't up yet doesn't hold up the others
+            while True:
+                try:
+                    await web.TCPSite(runner, host, self.port).start()
+                    self.listening.append(host)
+                    log.info("Remote API on http://%s:%d (allowed: %s)", host, self.port,
+                             ", ".join(map(str, self.networks)))
+                    return
+                except OSError as e:
+                    log.warning("remote API can't listen on %s:%d yet (%s); retrying in 30 s", host, self.port, e)
+                    await asyncio.sleep(30)
+
+        for h in self.hosts:
+            loop.create_task(listen(h))
         loop.run_forever()
 
     # ------------------------------------------------------------ security
