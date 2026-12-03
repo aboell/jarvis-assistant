@@ -403,7 +403,7 @@
     const chip = $("linked-chip"), devs = settings.linked_devices || [];      // devices linked to this one
     chip.hidden = !devs.length;
     chip.textContent = devs.length ? `LINKED: ${devs.join(", ").toUpperCase()}` : "";
-    chip.title = devs.length ? `Linked to ${NAME} now: ${devs.join(", ")}. They see its views and hear its announcements.` : "";
+    chip.title = devs.length ? `Linked to ${J.name || "Jarvis"} now: ${devs.join(", ")}. They see its views and hear its announcements.` : "";
     window.dispatchEvent(new CustomEvent("jarvis:link", { detail: L }));
     b.hidden = !(L && L.configured);
     if (!L || !L.configured) return;
