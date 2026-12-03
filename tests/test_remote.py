@@ -609,24 +609,35 @@ def test_trip_endpoint():
     assert router.geocoded[-1] == "Peoria"
 
     st, out = call(port, "/v1/trip", {"destination": "Nowhere", "location": loc})
-    assert st == 422 and out == {"ok": False, "error": "Couldn't find Nowhere on the map. Try its street address."}
-    assert call(port, "/v1/trip", {"location": loc})[0] == 400                 # no destination
+    assert st == 422 and out == {"ok": False, "error": "Couldn't find Nowhere on the map. Try its street address.",
+                                 "reason": "not_found"}
+    st, out = call(port, "/v1/trip", {"location": loc})
+    assert st == 400 and out["reason"] == "no_destination"
+
+    # each request and its result: in COMMS and the car conversation (the app never sent it through /v1/ask)
+    said = [(e["type"], e["text"]) for e in srv.hub.recent if e.get("source") == "car"]
+    hist = [m["content"] for m in srv._get_agent().history]
+    assert "Navigate to Peoria" in hist and "Taking you to Peoria, IL, about 20 minutes away." in hist
+    assert hist[-2:] == ["Navigate to Nowhere", "Couldn't find Nowhere on the map. Try its street address."]
+    assert ("user", "Navigate to Nowhere") in said
+    assert ("assistant", "Taking you to Peoria, IL, about 20 minutes away.") in said
 
     mon.position = None
     st, out = call(port, "/v1/trip", {"destination": "Peoria"})
-    assert st == 400 and out["error"] == "No GPS position from the phone."
+    assert st == 400 and out["error"] == "No GPS position from the phone." and out["reason"] == "no_position"
 
     def down(*a, **k):
         raise ConnectionError("x")
 
     router.route = down
     st, out = call(port, "/v1/trip", {"destination": "Peoria", "location": loc})
-    assert st == 502 and "ConnectionError" in out["error"]
+    assert st == 502 and "ConnectionError" in out["error"] and out["reason"] == "routing"
     router.traffic = False
-    assert call(port, "/v1/trip", {"destination": "Peoria", "location": loc})[0] == 501
+    st, out = call(port, "/v1/trip", {"destination": "Peoria", "location": loc})
+    assert st == 501 and out["reason"] == "no_tomtom"
     desk, srv.ctl.agent = srv.ctl.agent, None
     st, out = call(port, "/v1/trip", {"destination": "Peoria", "location": loc})
-    assert st == 503 and out["error"] == "Jarvis is still starting."
+    assert st == 503 and out["error"] == "Jarvis is still starting." and out["reason"] == "starting"
     srv.ctl.agent = desk
 
 

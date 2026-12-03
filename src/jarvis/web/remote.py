@@ -39,7 +39,11 @@ Endpoints (JSON):
                                       -> start (or replace) the watched trip to a place picked in the car app:
                                          {"trip": {"destination", "arrive", "minutes_left"}} (as the heartbeat);
                                          with lat/lon it goes exactly there; 400 no destination / no GPS,
-                                         422 place not found, 501 no TomTom, 502 TomTom failed, 503 still starting
+                                         422 place not found, 501 no TomTom, 502 TomTom failed, 503 still starting.
+                                         Failures: {"ok": false, "error": <say this>, "reason": no_destination |
+                                         no_position | not_found | no_tomtom | routing | starting} - only
+                                         not_found means "ask Jarvis instead" (POST /v1/ask, not this again).
+                                         The request and its result show in COMMS and the car conversation.
   POST /v1/heartbeat {"in_car", "location"}  (every ~60 s while driving)
                                       -> {"alerts": [{"id", "text", "kind", "sentences", "category"?}],
                                           "trip": {...} | null}
@@ -573,7 +577,8 @@ class RemoteServer:
     async def trip(self, request):
         """Start a watched trip to a place the driver picked in the car app (TripMonitor.start, the same path
         as the watch_trip tool, without a model call or a spoken reply). Statuses in the module docstring;
-        never 404 (the app reads that as an older desktop). Neither the place nor coordinates are logged."""
+        never 404 (the app reads that as an older desktop). Neither the place nor coordinates are logged; the
+        request and its result go to COMMS and the car conversation (as a /v1/ask turn would)."""
         try:
             data = await request.json()
         except Exception:
@@ -583,13 +588,16 @@ class RemoteServer:
         from ..tools.route import TripError, parse_location
 
         if self.ctl.agent is None:
-            return web.json_response({"ok": False, "error": f"{_name()} is still starting."}, status=503)
+            return web.json_response({"ok": False, "error": f"{_name()} is still starting.", "reason": "starting"},
+                                     status=503)
         dest = str(data.get("destination") or "").strip()
         if not dest:
-            return web.json_response({"ok": False, "error": "No destination."}, status=400)
+            return web.json_response({"ok": False, "error": "No destination.", "reason": "no_destination"},
+                                     status=400)
         trips = self._trips()
         if trips is None:
-            return web.json_response({"ok": False, "error": f"Routing isn't set up on the home {_name()}."}, status=501)
+            return web.json_response({"ok": False, "error": f"Routing isn't set up on the home {_name()}.",
+                                      "reason": "no_tomtom"}, status=501)
         trips.set_position(parse_location(data.get("location")))
         lat, lon = _coord(data.get("lat"), 90), _coord(data.get("lon"), 180)
         if lat is None or lon is None:
@@ -599,9 +607,31 @@ class RemoteServer:
             await loop.run_in_executor(None, trips.start, dest, lat, lon)
         except TripError as e:
             log.warning("car app trip not started (%s)", e.kind)
-            return web.json_response({"ok": False, "error": str(e)}, status=e.status)
+            await loop.run_in_executor(None, self._trip_said, dest, str(e))
+            return web.json_response({"ok": False, "error": str(e), "reason": e.kind}, status=e.status)
         log.warning("car app started a trip (%s)", "a picked place" if lat is not None else "a place by name")
-        return web.json_response({"ok": True, "trip": trips.summary()})
+        summary = trips.summary()
+        if summary:
+            mins = summary["minutes_left"]
+            await loop.run_in_executor(None, self._trip_said, dest, f"Taking you to {summary['destination']}, "
+                                       f"about {mins} minute{'' if mins == 1 else 's'} away.")
+        return web.json_response({"ok": True, "trip": summary})
+
+    def _trip_said(self, dest: str, reply: str) -> None:
+        """A trip the car app started (or couldn't): in COMMS and the car conversation, so a follow-up
+        ("how long now?", "not that one") has it, as if it had been asked through /v1/ask."""
+        said = f"Navigate to {dest}"
+        self.hub.publish({"type": "user", "text": said, "source": "car"})
+        self.hub.publish({"type": "assistant", "text": reply, "backend": "system", "seconds": 0, "source": "car"})
+        try:
+            agent = self._get_agent()
+            with self.ctl.agent_lock:
+                if time.time() - self._last_ask > self.idle_reset:
+                    agent.reset()
+                self._last_ask = time.time()
+                agent.history += [{"role": "user", "content": said}, {"role": "assistant", "content": reply}]
+        except Exception:
+            log.exception("couldn't add the car app's trip to the conversation")
 
     # ------------------------------------------------------------ home devices (the app's Home screens)
     def _home(self):
