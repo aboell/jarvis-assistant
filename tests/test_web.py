@@ -101,10 +101,17 @@ def test_fs_allowlist(tmp_path):
         raise AssertionError("expected PermissionError")
     except PermissionError:
         pass
-    # a junction inside the allowed folder that points outside is refused
+    # a junction (Windows) or symlink (Mac) inside the allowed folder that points outside is refused
     import subprocess
+    import sys
     link = inside / "link"
-    if subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(outside)], capture_output=True).returncode == 0:
+    if sys.platform == "win32":
+        made = subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(outside)],
+                              capture_output=True).returncode == 0
+    else:
+        link.symlink_to(outside, target_is_directory=True)
+        made = True
+    if made:
         assert not fs.is_allowed(str(link))
     fs.set_allowed([])
     assert not fs.is_allowed(str(inside))                      # empty list = nothing

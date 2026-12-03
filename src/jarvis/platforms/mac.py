@@ -85,8 +85,8 @@ def map_app(target: str) -> str | None:
     """An [apps] value as the Mac opens it: an app name ("Safari"), a path to an .app, or a Windows
     program with a Mac equivalent. None when there's no Mac version (it isn't offered)."""
     t = target.strip()
-    if t.lower().endswith(".exe"):
-        return _APP_NAMES.get(os.path.basename(t).lower())
+    if t.lower().endswith(".exe"):              # a Windows path's last part ("C:\...\notepad.exe")
+        return _APP_NAMES.get(t.replace("\\", "/").rsplit("/", 1)[-1].lower())
     return t or None
 
 

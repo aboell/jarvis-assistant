@@ -35,7 +35,9 @@ def test_sizes_are_summed_from_the_index(tmp_path):
     assert m.tree(os.path.join(root, "nope")) is None             # unknown: fall back to a disk scan
 
     pc = m.tree(PC)["root"]                                       # whole-PC overview
-    assert pc["name"] == "This PC"
+    from jarvis import platforms as osx
+
+    assert pc["name"] == f"This {osx.COMPUTER}"
     drive = pc["children"][0]
     assert drive["size"] >= 8110                                  # includes the rest of the drive
     assert any(c.get("name") == root for c in drive["children"])

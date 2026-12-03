@@ -632,9 +632,15 @@ def test_trip_endpoint():
 
 def test_listens_on_several_addresses_and_a_missing_one_waits():
     """host as a list: every address answers; one that isn't on this PC (a VPN that's down) doesn't block them."""
+    import socket as _s
     import time as _t
     import urllib.request as _u
 
+    try:                         # macOS only answers on 127.0.0.1 unless another loopback address is added
+        with _s.socket() as probe:
+            probe.bind(("127.0.0.2", 0))
+    except OSError:
+        pytest.skip("this computer has no 127.0.0.2")
     port = free_port()
     hub = Hub()
     ctl = Controller(hub, voice_enabled=False)
