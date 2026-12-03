@@ -18,7 +18,7 @@ _CLAUDE = r"(?:claude|claud|cloud|clod|clyde|clawed|anthropic)"
 _CLAUDE_MODEL = r"opus|sonnet|sonet|haiku"
 _TARGETS = {
     "claude": rf"(?:{_CLAUDE}(?:\s+(?P<cm1>{_CLAUDE_MODEL}))?|(?P<cm2>{_CLAUDE_MODEL})|(?:my\s+|the\s+)?(?:claude\s+)?subscription)",
-    "local": r"(?:this|the|my)\s+(?:pc|p\.?\s?c\.?|computer|desktop|machine)|local(?:ly)?|the\s+local\s+(?:model|ai|a\.?\s?i\.?)"
+    "local": r"(?:this|the|my)\s+(?:pc|p\.?\s?c\.?|computer|desktop|laptop|machine|mac|macbook)|local(?:ly)?|the\s+local\s+(?:model|ai|a\.?\s?i\.?)"
              r"|local\s+(?:model|ai|a\.?\s?i\.?)|gemma|lm\s+studio",
     "server": r"(?:the\s+|my\s+)?(?:ai|a\.?\s?i\.?|gpu|blackwell)\s+server|(?:the\s+|my\s+)?server|(?:the\s+)?blackwell|qwen|quen",
     "auto": r"auto(?:matic)?(?:\s+(?:mode|routing|selection))?|automatic(?:ally)?|(?:the\s+)?default",
@@ -40,6 +40,8 @@ _STATUS = re.compile(
 )
 
 LABELS = {"auto": "automatic routing", "server": "the AI server", "local": "this PC", "claude": "Claude"}
+if __import__("sys").platform == "darwin":
+    LABELS["local"] = "this Mac"
 
 
 @dataclass
@@ -76,7 +78,7 @@ def describe(agent) -> str:
         order = [names[t] for t in getattr(agent, "order", ["local"])
                  if t in names and (t == "local" or getattr(agent, t, None))]
         if len(order) <= 1:
-            return "Automatic routing: the AI server first, this PC when it's busy."
+            return f"Automatic routing: the AI server first, {LABELS['local']} when it's busy."
         return "Automatic routing: " + ", then ".join(order) + "."
     return f"I'm using {LABELS.get(mode, mode)}."
 

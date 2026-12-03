@@ -1,10 +1,11 @@
 # Jarvis
 
-A JARVIS-style voice assistant for Windows, with a web HUD, where **the AI runs on hardware you own**:
+A JARVIS-style voice assistant for **Windows and macOS**, with a web HUD, where **the AI runs on hardware
+you own**:
 
 | Part | Engine | Runs on |
 |---|---|---|
-| Brain (language model, tool calling) | Any OpenAI-compatible local server: **LM Studio** or **Ollama** on this PC, a model server elsewhere on your network, or one reached over SSH. Optionally **Claude** through your own Claude subscription | Your GPU / CPU |
+| Brain (language model, tool calling) | Any OpenAI-compatible local server: **LM Studio** or **Ollama** on this computer, a model server elsewhere on your network, or one reached over SSH. Optionally **Claude** through your own Claude subscription | Your GPU / CPU |
 | Speech-to-text | **faster-whisper** | CPU |
 | Text-to-speech | **Piper** or **Kokoro** | CPU |
 | Wake word ("hey jarvis") | **openWakeWord** | CPU |
@@ -14,7 +15,9 @@ Ordinary internet *data* services are used where useful (Open-Meteo weather, Wik
 Microsoft Graph for calendar and mail), but no cloud AI unless you opt in to Claude. `llm.base_url` is checked
 at startup and Jarvis refuses to run against a public-internet AI endpoint.
 
-Runs on Windows and, newer and less tested, on macOS (see [On a Mac](#on-a-mac)).
+Runs on Windows 10/11 and on Macs with Apple Silicon and macOS 14 or later. The Mac version is newer; see
+[On a Mac](#on-a-mac) for what's different. Examples below use Windows paths and commands; the Mac ones are
+in that section. Both run the same code, settings and HUD, and a Mac and a PC can link to each other.
 
 ## Install
 
@@ -24,7 +27,7 @@ Runs on Windows and, newer and less tested, on macOS (see [On a Mac](#on-a-mac))
    16k** (Jarvis's instructions and tools alone are ~4,500 tokens): in Ollama, tray icon > Settings > Context
    length (or `OLLAMA_CONTEXT_LENGTH=16384`), then restart it; in LM Studio, set it when loading the model.
    SETUP's TEST checks this.
-2. Run `Start-Jarvis.cmd`. The first time, it installs the Python packages (`uv sync`) and downloads the
+2. Run `Start-Jarvis.cmd` (on a Mac, `Start-Jarvis.command`). The first time, it installs the Python packages (`uv sync`) and downloads the
    voice models into `models/` (speech recognition, the voice and the wake word, a few hundred MB), which
    takes a few minutes; after that Jarvis starts offline. The HUD opens in its own window and, the first
    time, asks a few questions
@@ -38,7 +41,9 @@ Every integration (calendar, email, home devices, media servers) stays off until
 
 Jarvis runs on a Mac with Apple Silicon (M1 or later) and macOS 14 or later. Install uv (`brew install uv`)
 and Ollama or LM Studio as above, then double-click **`Start-Jarvis.command`** in Finder (or run
-`./Start-Jarvis.command` in Terminal). The first run installs everything, as on Windows.
+`./Start-Jarvis.command` in Terminal). The first run installs everything, as on Windows. Where this README
+says `.\.venv\Scripts\jarvis.exe`, a Mac uses `.venv/bin/jarvis` (for example
+`.venv/bin/jarvis --calendar-login`).
 
 macOS asks for permission the first time Jarvis needs it (System Settings > Privacy & Security):
 - **Microphone**, for the app Jarvis runs in (Terminal, if you started it there): listening.
@@ -58,6 +63,9 @@ What's different from Windows:
 | "What's playing?" | Music and Spotify. Music in a browser isn't seen (macOS doesn't share it). |
 | Volume | Up, down and mute change the Mac's volume. Lowering other apps while Jarvis talks is Windows only for now. |
 | Zoom and Teams calls | Muted as on Windows (needs macOS 14.2 or later). |
+| Meeting notes | Your microphone is recorded; the other side of a call needs a loopback audio device on a Mac. |
+| Switching AI | "switch to this Mac" (or "this laptop") picks this computer's own models. |
+| Linking | A Mac can link to a Jarvis on a Windows PC (or the other way round) with LINK TO …, exactly as below. |
 | Not on a Mac (yet) | The mini HUD window, Phone Link texts and SyncBack. |
 
 What differs between the two lives in `src/jarvis/platforms/` (`windows.py`, `mac.py`); everything else is
@@ -69,7 +77,7 @@ Either works; SETUP fills these in for you. For reference (SETTINGS > llm):
 
 | | Ollama | LM Studio |
 |---|---|---|
-| `base_url` on this PC | `http://localhost:11434/v1` | `http://localhost:1234/v1` |
+| `base_url` on this computer | `http://localhost:11434/v1` | `http://localhost:1234/v1` |
 | `base_url` on another computer | `http://<its address>:11434/v1` | `http://<its address>:1234/v1` (turn on "Serve on Local Network") |
 | `model` | as `ollama list` shows it, e.g. `qwen3:8b` | the model's identifier, e.g. `qwen/qwen3-8b` |
 | Context length (16k) | tray icon > Settings > Context length, or `OLLAMA_CONTEXT_LENGTH=16384`; SETUP's TEST can make a 16k copy of the model | set Context Length when loading the model |
@@ -77,15 +85,17 @@ Either works; SETUP fills these in for you. For reference (SETTINGS > llm):
 | `ollama_context` | the server's context length (only used with a fallback) | `0` |
 
 Over SSH, `base_url` is `http://127.0.0.1:<local_port>/v1` (e.g. `11435`), and `ssh <ssh_host>` must work from
-this PC without a password: create a key with `ssh-keygen -t ed25519`, add the host to
-`C:\Users\<you>\.ssh\config`, and put the key's `.pub` line in the server's `~/.ssh/authorized_keys`.
+this computer without a password: create a key with `ssh-keygen -t ed25519`, add the host to
+`~/.ssh/config` (`C:\Users\<you>\.ssh\config` on Windows), and put the key's `.pub` line in the server's
+`~/.ssh/authorized_keys`.
 
 ## Run
 
-`Start-Jarvis.cmd` starts voice, the "hey jarvis" wake word and the HUD. With `[llm.tunnel]`, Jarvis opens
+`Start-Jarvis.cmd` (Mac: `Start-Jarvis.command`) starts voice, the "hey jarvis" wake word and the HUD. With
+`[llm.tunnel]`, Jarvis opens
 an SSH port-forward to a model server that only listens on its own localhost
 (`ssh -N -L 127.0.0.1:<local_port>:127.0.0.1:<remote_port> <ssh_host>`) and restarts it if it drops. With
-`[llm.fallback]`, a second server (for example LM Studio on this PC) answers when the main one is unreachable
+`[llm.fallback]`, a second server (for example LM Studio on this computer) answers when the main one is unreachable
 or busy, and the main one is retried after a while.
 
 **Optional Claude tier (your subscription).** `[llm.claude]` adds Claude as an
@@ -152,13 +162,13 @@ seconds more than Claude's warm session. SETUP offers it as an AI choice.
 **Remote Jarvis (another Jarvis answers).** `[llm.remote_jarvis]` passes questions to another Jarvis on
 your network, e.g. from a laptop to the desktop at home. That Jarvis answers with everything it has (its
 AI, home devices, email, calendar, memory, routes), and the reply is shown and spoken here. On the other
-Jarvis turn on `[remote]` with this PC's network in its `allow` list; here set `url` (its `host` and
+Jarvis turn on `[remote]` with this computer's network in its `allow` list; here set `url` (its `host` and
 `port`, e.g. `http://192.168.1.20:8765`) and its `key`. Check the connection first with
 `python scripts/remote_check.py --url <url> --key <key>`. Then pick **REMOTE JARVIS** in the HUD (the
 Intelligence panel shows whether it's reachable), or put it in the AUTO order: `order = ["remote_jarvis",
-"local"]` asks the Jarvis at home first and falls back to this PC's own setup when it can't be reached
+"local"]` asks the Jarvis at home first and falls back to this computer's own setup when it can't be reached
 (away from home without the VPN). Questions go to the other Jarvis's remote conversation, so it keeps the
-thread and a read-back ("send this email?") is confirmed by saying "yes" here; actions on that PC itself
+thread and a read-back ("send this email?") is confirmed by saying "yes" here; actions on that computer itself
 (opening an app, music) happen there. What you said is sent as is; only addresses on your network or a VPN
 are used, never the public internet.
 
@@ -188,18 +198,26 @@ VRAM with `OLLAMA_FLASH_ATTENTION=1` and `OLLAMA_KV_CACHE_TYPE=q8_0`) and
 `OLLAMA_KEEP_ALIVE=24h` (avoid 10–40 s cold loads).
 
 ```powershell
-cd G:\Git\jarvis
+cd C:\path\to\jarvis-assistant
 .\.venv\Scripts\jarvis.exe                    # typed chat
 .\.venv\Scripts\jarvis.exe --voice            # press Enter, then speak
 .\.venv\Scripts\jarvis.exe --wake --overlay   # hands-free: "Hey Jarvis..."
 ```
 
-Or double-click **Start-Jarvis.cmd** (hands-free + status orb). Right-click the
+On a Mac:
+
+```bash
+cd ~/jarvis-assistant
+.venv/bin/jarvis                              # typed chat
+.venv/bin/jarvis --wake --overlay             # hands-free: "Hey Jarvis..."
+```
+
+Or double-click **Start-Jarvis.cmd** / **Start-Jarvis.command** (hands-free + status orb). Right-click the
 orb to quit; drag it to move it. Say "goodbye" to end a voice session.
 
 **Its name and wake word.** `[assistant] name` (or SETUP) renames the assistant: it introduces
 itself by that name, and the HUD (title, buttons, hints) and its own messages use it. Internal names
-stay "Jarvis" (the project, files, settings keys, `Start-Jarvis.cmd`). The **wake word doesn't change
+stay "Jarvis" (the project, files, settings keys, `Start-Jarvis.cmd` / `.command`). The **wake word doesn't change
 with the name**: the wake-word engine has three built-in phrases ("Hey Jarvis", "Alexa", "Hey
 Mycroft"), so a renamed assistant still answers to "Hey Jarvis" until you train a model for its new
 name. [docs/wake-word.md](docs/wake-word.md) explains how (a browser notebook, about an hour, mostly
@@ -237,12 +255,13 @@ alone ~0.3. Turn it off with `voice.barge_in = false`.
 **Meetings.** While a Zoom or Teams call is using the microphone, Jarvis switches its
 own microphone and voice off (the HUD says so), so it doesn't hear the call or talk over
 it; announcements show in the HUD instead of being spoken. When the call ends, whatever was on comes back on; anything
-you switch back on yourself during the call is left alone. Detection uses Windows' own
-"microphone in use" list, so it works with the Zoom and Teams desktop apps (not calls in a
+you switch back on yourself during the call is left alone. Detection uses the system's own
+"microphone in use" list (Windows', or CoreAudio's on macOS 14.2 and later), so it works with the Zoom and Teams desktop apps (not calls in a
 browser tab). Teams can keep the microphone for up to a minute after you hang up.
 `[meetings]` sets the apps; `enabled = false` turns it off.
 
-**Mini window and STOP.** Whenever the HUD page isn't the window in front (another
+**Mini window and STOP.** (The mini window is Windows only for now; STOP works everywhere.) Whenever the
+HUD page isn't the window in front (another
 app is, the browser is minimized, or no HUD page is open), a small always-on-top
 window shows Jarvis's state (standing by / listening / thinking / speaking, with what
 was heard or said) and has MIC, SPEAK and STOP buttons. Drag it anywhere (remembered
@@ -252,7 +271,7 @@ in the HUD header, or Esc) stops what Jarvis is doing right now: speech (a reply
 announcement), the answer being written, listening, or a yes/no question waiting (as a
 no). Nothing is muted: the next request works as usual.
 
-**Music gets quieter while Jarvis talks.** Whenever Jarvis speaks (replies,
+**Music gets quieter while Jarvis talks** (Windows only for now). Whenever Jarvis speaks (replies,
 new-email and reminder announcements), every other app playing sound (YouTube
 Music, Spotify, Plex, videos) fades to 20% of its volume in the Windows Volume
 Mixer, then fades back 1.5 s after Jarvis stops. Apps that are silent or muted
@@ -263,7 +282,7 @@ voice ("keep the music at 30 percent while you talk", 100 = don't lower it);
 `voice.duck_music = false` turns it off. Uses the `pycaw` package.
 
 **Switching AI by voice (or typing).** Say "switch to Claude", "use Claude
-Opus" / "Sonnet" / "Haiku", "switch to this PC", "use the AI server", or "back
+Opus" / "Sonnet" / "Haiku", "switch to this PC" (or "this Mac"), "use the AI server", or "back
 to auto"; "which AI are you using?" tells you. These are handled in code
 (`switching.py`) before any model sees them, so they're instant and work even
 when a backend is down, and the HUD selector follows. A switch can carry a
@@ -275,11 +294,11 @@ you can continue the conversation without repeating the wake word.
 
 ## Web HUD
 
-`Start-Jarvis.cmd` (or `jarvis.exe --web`) runs voice + wake word **and** serves
-a HUD at <http://127.0.0.1:8765> (this PC only). The HUD opens in its own Edge app window
+`Start-Jarvis.cmd` / `Start-Jarvis.command` (or `jarvis --web`) runs voice + wake word **and** serves
+a HUD at <http://127.0.0.1:8765> (this computer only). The HUD opens in its own Edge app window
 with no tabs or address bar and its own taskbar button, which you can pin
-(right-click > Pin to taskbar). `[hud] app_window = false` opens it as an ordinary
-browser tab instead.
+(right-click > Pin to taskbar; on a Mac, Edge's or Chrome's window, kept in the Dock).
+`[hud] app_window = false` opens it as an ordinary browser tab instead.
 `--no-voice` gives a typing-only HUD; `--port` changes the port.
 
 - **Look** — a start screen ("[ CLICK TO INITIALIZE ]", or ENTER SILENT to start
@@ -311,28 +330,30 @@ browser tab instead.
   allowed`, only on the local HUD (never the remote API). Zoomable sunburst (Filelight/DaisyDisk style) or
   squarified treemap (WinDirStat style), inspector, largest-items list,
   breadcrumbs; clicking a folder past the mapped depth maps it in turn. It opens
-  on **THIS PC** (every drive, then folders) and is instant: sizes come from
+  on **THIS PC** (every drive, then folders; **THIS MAC** with its disks on a Mac) and is instant: sizes come from
   Jarvis's file index (summed in memory at start and after each re-index), not
-  a fresh walk of the disk. Space the index skips (system files, AppData,
+  a fresh walk of the disk. Space the index skips (system files, AppData or ~/Library,
   FileHistory…) shows as "system & unindexed". RESCAN does a live disk walk of
   the current folder instead (deep scan allows up to 5 minutes for whole
   drives). Deep link: `#fs=G:\Git|treemap`.
 
 ### Linking to another Jarvis (LINK TO ...)
 
-A Jarvis on another device, say a laptop, can **link** to the Jarvis on your main PC and work as if you were
-sitting there:
+A Jarvis on another device, say a laptop, can **link** to the Jarvis on your main computer and work as if
+you were sitting there. Either side can be Windows or a Mac (a MacBook linked to the Jarvis on a home PC, for
+example):
 
 - **Views:** its calendar, weather, HOME (status, controls, cameras, history), focus mode and VIPs show here.
   So do views this HUD doesn't have, such as a FrameworkMapper screen, as extra tabs. FILESYSTEM switches
-  between **THIS PC** and the linked one, and **OPEN HERE** copies one of its files over and opens it on this PC.
+  between this computer and the linked one, and **OPEN HERE** copies one of its files over and opens it here
+  (a program or script is only shown in File Explorer or Finder, never run).
 - **Announcements:** its announcements, reminders and new-mail notices are spoken here, and its yes/no
   questions ("water the patio?") are asked here.
 - **Who answers:** in the INTELLIGENCE panel, **AUTO** lets the linked Jarvis answer, with its AI and
   everything it has; if it can't be reached, this device's own AUTO order answers. **LOCAL**, **SERVER**,
   **CLAUDE**, **CHATGPT** or **REMOTE JARVIS** answer with their own AI but use the linked Jarvis's tools
   (calendar, email, home, to-do, memory, reminders) next to this device's own. Apps, files, clipboard and music
-  stay this device's; the linked PC's file search is offered as `linked_search_files`.
+  stay this device's; the linked computer's file search is offered as `linked_search_files`.
 - **SETTINGS:** **READ-ONLY <NAME> SETTINGS** shows the linked Jarvis's settings (secrets only as set / not
   set); nothing can be changed there from here.
 - **What stays here:** the microphone, speaker, Phone Link texts and this device's own sensors.
@@ -352,24 +373,25 @@ How to set it up:
 Remote Jarvis (`[llm.remote_jarvis]`) is a different thing: it only borrows another Jarvis's AI and keeps
 this device's own setup and views.
 
-### Remote access (other devices: a phone or car app, another PC, scripts)
+### Remote access (other devices: a phone or car app, another computer, scripts)
 
 `[remote]` lets other devices use this assistant: they send a question or command over your network and
 get the answer back (the text, and the spoken reply as audio on request). It's a small separate API, not
-the HUD, listening on one address of this PC only (`host`, `port`). Every request must come from a network
+the HUD, listening on one address of this computer only (`host`, `port`). Every request must come from a network
 in `allow` **and** carry `Authorization: Bearer <key>` (the 32+ character key in `config.toml`).
 
-- **At home:** `host` = this PC's address on your network (e.g. `192.168.1.20`), `allow` = your network
+- **At home:** `host` = this computer's address on your network (e.g. `192.168.1.20`), `allow` = your network
   (e.g. `["192.168.1.0/24"]`).
-- **Away from home:** over a VPN such as WireGuard (never open it to the internet): `host` = this PC's VPN
+- **Away from home:** over a VPN such as WireGuard (never open it to the internet): `host` = this computer's VPN
   address, `allow` = the VPN's network. If the tunnel is down at start, Jarvis retries every 30 s.
 - **Both:** `host` can be a list, e.g. `["10.0.0.2", "192.168.1.20"]` with `allow = ["10.0.0.0/24",
   "192.168.1.0/24"]`. Each address starts on its own, so a VPN that isn't up yet doesn't hold up the home
   network; every request still needs an allowed network and the key, whichever address it arrives on.
 - **Windows Firewall:** the first time, Windows asks whether Python may accept connections; allow it on
   private networks (the network must be set to Private). A firewall rule for just that port and network is
-  tighter still.
-- **Testing from the other device:** `python scripts/remote_check.py --url http://<this PC>:8765 --key <key>`
+  tighter still. **macOS:** if the firewall is on (System Settings > Network > Firewall), allow incoming
+  connections for Python when asked.
+- **Testing from the other device:** `python scripts/remote_check.py --url http://<this computer>:8765 --key <key>`
   checks the connection, the address and key, a real question (`--ask "..."`) and the spoken reply
   (`--speak`), and says what to fix when a step fails. It needs only Python, no packages.
 
@@ -380,8 +402,8 @@ because their best parts use the phone's position. Configs from before keep work
 Remote turns can do everything the desk can, since the phone app is used away from the car
 too: news, weather, calendar, notes, reminders, Wikipedia, file search and file details
 (`file_info`: dates, sizes, what's in a folder), home devices ("turn off the front lights",
-"is the laundry done?"), and the PC's own actions (opening apps, files and web pages, music,
-media keys), which happen on the PC at home. Actions that need a yes/no use the confirm
+"is the laundry done?"), and the computer's own actions (opening apps, files and web pages, music,
+media keys), which happen on the computer at home. Actions that need a yes/no use the confirm
 read-back: Jarvis reads it back and the next request confirms or cancels it. Only while
 `in_car` is the model told to keep answers short. Home alerts ("the dryer has finished", motion, a leak)
 reach the phone through `/v1/heartbeat` as `kind: "home"` with a `category`, and
@@ -443,7 +465,7 @@ minutes without a position, or on "stop watching traffic". `trip_status` answers
   normal (Traffic Flow) plus accidents, closures and road works (Traffic Incidents).
 * `compare_travel_times`: "which is quicker, Costco or Walmart?"
 * `show_map`: around you, a place, or "my route". The PNG (map + traffic tiles +
-  markers) is drawn on the PC, so the TomTom key never leaves it.
+  markers) is drawn on the computer, so the TomTom key never leaves it.
 * `navigate_to`: "take me to the second one" / "navigate to Eppley": the `/v1/ask`
   reply carries `"navigate": {"name", "address", "lat", "lon"}` and the phone starts
   turn-by-turn navigation. Car app only.
@@ -488,23 +510,24 @@ isn't saved as a lasting note: Jarvis offers a reminder instead (or keeps it if 
 Jacket by Cake" looks the artist or song up on YouTube Music (via `ytmusicapi`,
 no sign-in) and opens it in the browser, which starts playing by itself; anything
 already playing is paused first. Artist radio works for any artist. Pause, skip
-and volume use the media keys; "what's playing?" reads Windows' media sessions.
+and volume use the media keys; "what's playing?" reads Windows' media sessions (on a Mac, Music and
+Spotify).
 Optional shortcuts go in `[music.presets]`. (iHeartRadio's Windows app was tried
 first: it ignores links to stations, so it can't be started hands-free.)
 
 **File search.** "Find my Night to Shine donation letter", "where's the Jarvis
 config on the G drive?", "PDFs from this week", "search my files for the lease"
 (`search_files`), then "open the second one" / "show it in Explorer"
-(`open_file`). Only the `[filesystem] allowed` folders are searched. At every
+(`open_file`; "show it in Finder" on a Mac). Only the `[filesystem] allowed` folders are searched. At every
 start Jarvis rescans all of them in the background (smallest first, and again
 every `rescan_hours`) into its own index, `data/file_index.db` (SQLite with a
 trigram text index): about 1 million entries here, ~350 MB, and name searches
 answer in ~10 ms. While a rescan runs, the previous index keeps answering.
-Skipped: File History, the recycle bin, node_modules/.git/venvs and AppData.
-Windows Search adds matches *inside* documents where it indexes (here
-C:\Users\you and D:\), automatically when few names match. `open_file` only
+Skipped: File History, the recycle bin, node_modules/.git/venvs and AppData (on a Mac,
+~/Library and the Trash). Windows Search (Spotlight on a Mac) adds matches *inside* documents where it
+indexes (for example C:\Users\you and D:\), automatically when few names match. `open_file` only
 opens items inside the allowed folders and never runs programs or scripts
-(those are shown in Explorer instead).
+(those are shown in File Explorer or Finder instead).
 
 **News.** "What's the latest news?" reads numbered headlines (NPR, New York
 Times and BBC by default; "local news" = the feed you set as `local`; also world, business,
@@ -567,12 +590,12 @@ after your yes) with a reminder a week ahead. The morning briefing mentions new 
 **Meetings.** Ten minutes before a meeting with other people in it (Microsoft 365
 calendars), Jarvis says who's in it, their latest email, what was agreed last time
 and anything open with them; "prep me for my next meeting" does it on request.
-"Take notes" records your microphone and the PC's sound (the other side of a call)
-separately, transcribes both on this PC as it goes, and holds announcements meanwhile;
+"Take notes" records your microphone and the computer's sound (the other side of a call; Windows only for
+now) separately, transcribes both on this computer as it goes, and holds announcements meanwhile;
 "stop taking notes" has the AI server write a summary, decisions and action items
 (a minute or two later Jarvis says they're ready). Notes go to `data/meeting_notes/`
 (Markdown with the transcript). "Go through the action items" makes a reminder for
-each of yours after a yes. Uses `soundcard` for the PC's sound.
+each of yours after a yes. Uses `soundcard` for the computer's sound.
 
 **Desk helpers.** Copy some text, then "make this more professional", "summarize
 this", "turn this into bullet points": the result goes back on the clipboard, ready
@@ -608,9 +631,9 @@ Cloud-connected appliances, configured in their own sections under `[home]`:
 | `[home.meross]` | Meross smart plugs: on/off, power in watts (metering models), by their names in the Meross app | `python -m jarvis.tools.meross auth` (only the session token is stored) |
 | `[home.govee]` | Govee lights and plugs: on/off, brightness, color and white temperature, scenes (Govee's, your DIY scenes and snapshots), multi-colour patterns across the light's sections, music mode; a double-width HOME card with preset buttons (`[home.govee.presets]`); "the Govee lights" when there is one | `api_key` from Govee Home: Profile > Settings > Apply for API Key; check with `python -m jarvis.tools.govee` |
 | `[home.blueair]` | Blueair air purifiers: air quality (PM2.5), filter use, on/off, auto / night mode, fan speed | `python -m jarvis.tools.blueair auth` (only the session is stored, not the password) |
-| `[home.dogwatch]` | DogWatch SmartFence transmitter: online on the network and checking in with DogWatch (via Pi-hole's query log); spoken alert when it drops | optional `pihole_password` (a Pi-hole app password); if Jarvis and the fence are on different networks, allow HTTP from Jarvis's PC to the transmitter |
+| `[home.dogwatch]` | DogWatch SmartFence transmitter: online on the network and checking in with DogWatch (via Pi-hole's query log); spoken alert when it drops | optional `pihole_password` (a Pi-hole app password); if Jarvis and the fence are on different networks, allow HTTP from Jarvis's computer to the transmitter |
 | `[home.bhyve]` | B-hyve sprinkler timer: schedule on/off, watering now (zone, time left), rain delay, next and last watering; water a zone (asks first), stop, set/cancel a rain delay; "the sprinklers have finished" | `python -m jarvis.tools.bhyve auth` (only the session token is stored) |
-| `[home.fortigate]` | The FortiGate (read-only `network` tool): "is the internet up?", bandwidth in use, "who's home?" / "is Sam home?" (phones on the Wi-Fi, from `[home.fortigate.people]`), and an announcement when a never-seen device joins | A REST API admin with a read-only profile, trusted host = this PC |
+| `[home.fortigate]` | The FortiGate (read-only `network` tool): "is the internet up?", bandwidth in use, "who's home?" / "is Sam home?" (phones on the Wi-Fi, from `[home.fortigate.people]`), and an announcement when a never-seen device joins | A REST API admin with a read-only profile, trusted host = this computer |
 
 Questions about the thermostat, the laundry, the internet or who's home read the device before the model answers.
 
@@ -675,7 +698,7 @@ living room TV on today?", "how cold did the garage freezer get last night?", "h
 run this month?", "when did Alex get home?", "what was on the most this week?" (the `home_history` tool).
 
 Pairing certificates and tokens are kept in `data/home/`. If your devices are on a separate IoT network,
-let only this PC reach these ports, one way, so devices on the IoT network can't start connections back.
+let only this computer reach these ports, one way, so devices on the IoT network can't start connections back.
 
 Risky actions (currently: deleting a memory) ask for a spoken or typed yes/no,
 and the code — not the model — decides whether it happened.
@@ -715,10 +738,10 @@ same meeting across calendars are shown once):
 - **Microsoft 365** accounts (`[[calendar.microsoft]]`), read through the
   multi-tenant Entra app *Jarvis Calendar (local assistant)* (delegated
   `Calendars.Read` only; created with `scripts/create_entra_app.py`). Sign in
-  with `.\.venv\Scripts\jarvis.exe --calendar-login [account]`. Use a
+  with `.\.venv\Scripts\jarvis.exe --calendar-login [account]` (Mac: `.venv/bin/jarvis --calendar-login`). Use a
   private browser window so the browser doesn't reuse another signed-in
   account; Jarvis rejects a sign-in that doesn't match the configured account.
-  Tokens are DPAPI-encrypted in `data/graph_token_cache.bin`.
+  Tokens are DPAPI-encrypted in `data/graph_token_cache.bin` (in the Keychain on a Mac).
 - **iCal feeds** (`[[calendar.ics]]`), e.g. Google's *Secret address in iCal
   format*. Fetched at most every 10 minutes.
 
@@ -750,7 +773,8 @@ opens its day for you to change it. Desk only; no sign-in or Cloud project neede
 
 "Send an email to Bob from work saying…" `[email]` lists the accounts
 (`[[email.accounts]]`, each with spoken `names`) and an address book
-(`[email.contacts]`). Set up with `.\.venv\Scripts\jarvis.exe --email-login`:
+(`[email.contacts]`). Set up with `.\.venv\Scripts\jarvis.exe --email-login` (Mac:
+`.venv/bin/jarvis --email-login`):
 
 - **Microsoft 365** (`type = "microsoft"`): the same Entra app as the calendar,
   signed in with delegated `Mail.Send` + `People.Read` (+ `Calendars.Read`).
@@ -799,7 +823,7 @@ TV", "scan all Plex libraries" start a library scan (Plex's "Scan Library Files"
 
 ### qBittorrent
 
-`[qbittorrent] url` (plus `username` / `password` if its Web UI asks this PC to log in):
+`[qbittorrent] url` (plus `username` / `password` if its Web UI asks this computer to log in):
 "how are the torrents doing?" lists what's downloading (progress, speed, time left),
 what's stalled for lack of seeds, and what's finished. Read-only.
 

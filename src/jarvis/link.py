@@ -39,7 +39,7 @@ KEEP_LOCAL = {"search_files", "file_info", "show_file_map", "open_file", "system
               "open_app", "open_url", "open_web_search", "play_music", "media_control", "now_playing",
               "change_setting", "get_settings", "where_am_i"}
 HANDOVER_MAX = 200 * 1024 * 1024   # a linked file opened here: at most 200 MB
-DOWNLOADS = Path(os.environ.get("TEMP") or "/tmp") / "jarvis-linked-files"
+DOWNLOADS = Path(__import__("tempfile").gettempdir()) / "jarvis-linked-files"
 
 
 def known_views() -> list[str]:
