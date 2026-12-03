@@ -59,7 +59,9 @@ def test_confirmation_approved_runs_tool():
 # ---------- system tools ----------
 def test_open_app_rejects_unlisted(monkeypatch):
     opened = []
-    monkeypatch.setattr("os.startfile", lambda t: opened.append(t), raising=False)
+    from jarvis import platforms as osx
+
+    monkeypatch.setattr(osx, "open_app", lambda t: opened.append(t))
     open_app = make_open_app({"notepad": "notepad.exe"})
     assert "not on the approved" in open_app("cmd.exe /c del *")
     assert opened == []

@@ -436,14 +436,15 @@
   };
   $("cfg-quit").onclick = async () => {
     const name = J.name || "Jarvis";
+    const launcher = J.launcher || "Start-Jarvis.cmd";
     if (isDirty() && !confirm("You have unsaved changes. Quit anyway (they'll be lost)?")) return;
-    if (!confirm(`Quit ${name}? Voice, announcements and this HUD stop until you start it again (Start-Jarvis.cmd).`)) return;
+    if (!confirm(`Quit ${name}? Voice, announcements and this HUD stop until you start it again (${launcher}).`)) return;
     try { await J.api("/api/quit", {}); } catch (e) { flash(`Couldn't quit (${e.message}).`, "bad"); return; }
     loaded = false;                                  // no "unsaved changes" prompt on the way out
     const veil = document.createElement("div");      // over the page, so the HUD's own timers keep their elements
     veil.className = "quit-msg";
     veil.innerHTML = `<h2>${esc(name.toUpperCase())} HAS SHUT DOWN</h2>
-      <p>You can close this window. Start ${esc(name)} again with Start-Jarvis.cmd; this page reloads by itself when it's back.</p>`;
+      <p>You can close this window. Start ${esc(name)} again with ${esc(launcher)}; this page reloads by itself when it's back.</p>`;
     document.body.appendChild(veil);
     setTimeout(() => window.close(), 1500);          // works for the app window Jarvis opened; harmless otherwise
   };

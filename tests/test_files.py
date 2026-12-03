@@ -1,5 +1,8 @@
 import os
+import sys
 import threading
+
+import pytest
 
 from jarvis.tools import files
 from jarvis.web import fs
@@ -35,8 +38,8 @@ def test_name_index_search_and_skips(tmp_path):
 def test_open_file_rules(tmp_path, monkeypatch):
     s, root = make_search(tmp_path)
     opened, shown = [], []
-    monkeypatch.setattr(files.os, "startfile", opened.append, raising=False)
-    monkeypatch.setattr(files.subprocess, "Popen", lambda args: shown.append(args[-1]))
+    monkeypatch.setattr(files.osx, "open_path", opened.append)
+    monkeypatch.setattr(files.osx, "reveal", shown.append)
     s.search_files(query="setup")
     assert "won't run it" in s.open_file(number=1) and opened == [] and shown[-1].endswith("setup.exe")
     s.search_files(query="donation")
@@ -47,10 +50,22 @@ def test_open_file_rules(tmp_path, monkeypatch):
     assert s.open_file(path=str(root / "Letters" / "Donation Letter.docx"), action="show").startswith("Showing")
 
 
-def test_location_prefix(tmp_path):
-    (tmp_path / "Git").mkdir()
+@pytest.mark.skipif(sys.platform != "win32", reason="drive letters are Windows")
+def test_location_prefix_drives():
     assert files._location_prefix("G drive", []) == "G:\\"
     assert files._location_prefix("g", []) == "G:\\"
+
+
+def test_location_prefix_mac_disks(monkeypatch):
+    monkeypatch.setattr(files.osx, "WINDOWS", False)
+    monkeypatch.setattr(files.os, "listdir", lambda p: ["Macintosh HD", "Photos"] if p == "/Volumes" else [])
+    assert files._location_prefix("the Photos drive", []) == os.path.join("/Volumes", "Photos")
+    assert files._location_prefix("Macintosh HD", []) == "/"
+    assert files._location_prefix("/Users/sam/Music", []) == "/Users/sam/Music"
+
+
+def test_location_prefix(tmp_path):
+    (tmp_path / "Git").mkdir()
     assert files._location_prefix("Git", [str(tmp_path)]) == os.path.join(str(tmp_path), "Git")
     assert files._location_prefix("downloads", []).endswith("Downloads")
     assert files._location_prefix("nowhere-folder", [str(tmp_path)]) is None
@@ -80,11 +95,51 @@ def test_open_folder_goes_to_the_hud(tmp_path, monkeypatch):
     s, root = make_search(tmp_path)
     shown, opened = [], []
     monkeypatch.setattr(files, "view_listeners", [shown.append])
-    monkeypatch.setattr(files.os, "startfile", opened.append, raising=False)
+    monkeypatch.setattr(files.osx, "open_path", opened.append)
     out = s.open_file(path=str(root / "Letters"))
     assert shown[-1] == str(root / "Letters") and not opened and "screen" in out
     s.open_file(path=str(root / "Letters"), action="explorer")
     assert opened == [str(root / "Letters")]                # only when File Explorer is asked for
+
+
+def test_mac_app_bundle_is_shown_not_opened(tmp_path, monkeypatch):
+    s, root = make_search(tmp_path)
+    (root / "Letters" / "Tool.app" / "Contents").mkdir(parents=True)   # a Mac app is a folder
+    opened, shown = [], []
+    monkeypatch.setattr(files.osx, "open_path", opened.append)
+    monkeypatch.setattr(files.osx, "reveal", shown.append)
+    for action in ("open", "explorer"):
+        out = s.open_file(path=str(root / "Letters" / "Tool.app"), action=action)
+        assert not opened and shown[-1].endswith("Tool.app")
+    assert "won't run it" in s.open_file(path=str(root / "Letters" / "Tool.app"))
+
+
+def test_spotlight_query_and_filter(tmp_path, monkeypatch):
+    from datetime import datetime
+
+    q = files.SpotlightSearch.query(["budget", "2026"], [".xlsx"], datetime(2026, 1, 2, 3, 4, 5), False, False)
+    assert 'kMDItemFSName == "*budget*"cd || kMDItemFSName == "*2026*"cd' in q
+    assert 'kMDItemFSName == "*.xlsx"c' in q and "kMDItemFSContentChangeDate >= $time.iso(2026-01-" in q
+    assert 'kMDItemTextContent == "*rent*"cd' in files.SpotlightSearch.query(["rent"], [], None, False, True)
+    assert 'public.folder' in files.SpotlightSearch.query([], [], None, True, False)
+    (tmp_path / "Work").mkdir()
+    hit = tmp_path / "Work" / "Budget 2026.xlsx"
+    hit.write_text("x")
+    other = tmp_path / "Budget.xlsx"          # "2026" isn't in its path
+    other.write_text("x")
+    lib = tmp_path / "Library" / "Budget 2026.xlsx"
+    lib.parent.mkdir()
+    lib.write_text("x")
+    ran = []
+
+    def fake_run(cmd, **kw):
+        ran.append(cmd)
+        return type("R", (), {"stdout": "\n".join(str(p).replace("\\", "/") for p in (hit, other, lib))})()
+
+    monkeypatch.setattr(files.subprocess, "run", fake_run)
+    out = files.SpotlightSearch().search([str(tmp_path)], ["budget", "2026"], [], None, False, False, 10)
+    assert [os.path.basename(h["path"]) for h in out] == ["Budget 2026.xlsx"]
+    assert "/Library/" not in out[0]["path"] and ran[0][:3] == ["mdfind", "-onlyin", str(tmp_path)]
 
 
 def test_file_explorer_only_when_asked_for():

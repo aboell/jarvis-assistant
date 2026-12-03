@@ -65,6 +65,13 @@ class Hub:
             self.clients.discard(ws)
 
 
+def _launcher() -> str:
+    """How the user starts Jarvis again (named on the QUIT screen)."""
+    from .. import platforms as osx
+
+    return osx.LAUNCHER
+
+
 class Controller:
     """Settings and commands shared by the web UI and the voice loop."""
 
@@ -155,6 +162,7 @@ class Controller:
             "mic": self.mic_enabled.is_set(),
             "speak": self.speak_replies,
             "voice_available": self.voice_enabled,
+            "launcher": _launcher(),
             "linked_devices": list(self.linked_devices),
             "link": self.link.state() if self.link is not None else None,
         }

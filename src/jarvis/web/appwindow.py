@@ -1,9 +1,10 @@
 """Open the HUD in its own app window (Edge with no tabs or address bar), so it gets its own taskbar button.
 
 Edge's app mode (`--app=<url>`) gives the page a window of its own with its own taskbar button and the
-HUD's icon, separate from your normal browser windows. You can pin that button to the taskbar. Turn this
-off with `[hud] app_window = false` to open the HUD as an ordinary browser tab instead. Without Edge it
-falls back to the default browser.
+HUD's icon, separate from your normal browser windows. You can pin that button to the taskbar (on a Mac,
+keep it in the Dock; Chrome is used there when Edge isn't installed). Turn this off with
+`[hud] app_window = false` to open the HUD as an ordinary browser tab instead. Without Edge it falls back
+to the default browser.
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ def open_hud(url: str, app_window: bool = True) -> str:
         if exe:
             try:
                 subprocess.Popen(command(url, exe), creationflags=getattr(subprocess, "DETACHED_PROCESS", 0),
+                                 start_new_session=not hasattr(subprocess, "DETACHED_PROCESS"),
                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 return "app"
             except OSError as e:

@@ -1,7 +1,8 @@
 """Mute Jarvis during Zoom and Teams meetings.
 
 Windows records which apps have the microphone open right now (the "in use" list behind the microphone
-icon in the taskbar, under CapabilityAccessManager\\ConsentStore\\microphone). A meeting app holds the
+icon in the taskbar, under CapabilityAccessManager\\ConsentStore\\microphone); macOS 14.2 and later list
+them in CoreAudio (platforms.mic_users). A meeting app holds the
 microphone for the whole call, even when you're muted in the meeting. While Zoom or Teams has it (and is
 still running), Jarvis's microphone and voice are switched off. When the call ends, whatever was on before
 is switched back on. Anything you turn back on yourself during the call is left alone.
@@ -24,44 +25,16 @@ from .config import PROJECT_ROOT
 log = logging.getLogger(__name__)
 
 STATE = PROJECT_ROOT / "data" / "meeting_mute.json"
-KEY = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone"
 DEFAULT_APPS = ("zoom", "teams")
 NAMES = {"zoom": "Zoom", "teams": "Teams", "webex": "Webex"}
 
 
 def mic_users() -> list[str]:
-    """Names of the apps holding the microphone right now (e.g. "MSTeams_8wekyb3d8bbwe", "Zoom.exe")."""
-    import winreg
+    """Names of the apps holding the microphone right now (e.g. "MSTeams_8wekyb3d8bbwe", "Zoom.exe", or
+    on a Mac "zoom.us")."""
+    from . import platforms as osx
 
-    found = []
-
-    def scan(path: str, packaged: bool) -> None:
-        try:
-            root = winreg.OpenKey(winreg.HKEY_CURRENT_USER, path)
-        except OSError:
-            return
-        with root:
-            i = 0
-            while True:
-                try:
-                    name = winreg.EnumKey(root, i)
-                except OSError:
-                    break
-                i += 1
-                if packaged and name == "NonPackaged":
-                    continue
-                try:
-                    with winreg.OpenKey(root, name) as k:
-                        start = winreg.QueryValueEx(k, "LastUsedTimeStart")[0]
-                        stop = winreg.QueryValueEx(k, "LastUsedTimeStop")[0]
-                except OSError:
-                    continue
-                if start and stop == 0:
-                    found.append(name.split("#")[-1])     # NonPackaged keys are paths with # for \
-
-    scan(KEY, True)
-    scan(KEY + r"\NonPackaged", False)
-    return found
+    return osx.mic_users()
 
 
 def _running(word: str) -> bool:

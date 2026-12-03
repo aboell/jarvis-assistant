@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 
 import psutil
+from .. import platforms as osx
 from ..persona import name as _name
 
 _cache: dict[str, tuple[float, dict]] = {}
@@ -21,6 +22,9 @@ CACHE_SECONDS = 600
 
 # Folders the scanner may map (set from config [filesystem].allowed). Empty = nothing.
 _allowed: list[str] = []
+# Inside a map, these are left out (a map of the folder itself still works). On a Mac, ~/Library: app data
+# whose reading sets off macOS privacy prompts for Mail, Photos and the rest.
+SKIP_INSIDE = {os.path.join(os.path.expanduser("~"), "Library")} if osx.MAC else set()
 
 
 def set_allowed(paths: list[str]) -> None:
@@ -97,7 +101,7 @@ class _Scan:
                     break
                 try:
                     if e.is_dir(follow_symlinks=False):
-                        if _is_link_or_junction(e):
+                        if _is_link_or_junction(e) or e.path in SKIP_INSIDE:
                             continue
                         child = self.walk(e.path, e.name, depth + 1)
                         node["size"] += child["size"]
@@ -171,9 +175,10 @@ def roots() -> list[dict]:
     for r in _allowed:
         if not os.path.isdir(r):
             continue
-        drive = os.path.splitdrive(r)[0] + "\\"
+        drive = osx.volume_of(r)
         is_drive = _norm(r) == _norm(drive)
-        item = {"label": drive.rstrip("\\") if is_drive else f"{drive.rstrip(chr(92))} · {Path(r).name}",
+        label = osx.volume_label(drive)
+        item = {"label": label if is_drive else f"{label} · {Path(r).name}",
                 "path": r, "remote": drive.lower() in remote}
         try:
             u = psutil.disk_usage(r)
@@ -182,10 +187,7 @@ def roots() -> list[dict]:
             pass
         out.append(item)
     home = Path.home()
-    shortcuts = [("Documents", home / "Documents"), ("Downloads", home / "Downloads"),
-                 ("Desktop", home / "Desktop")]
-    shortcuts += [(p.name, p) for p in sorted(home.glob("OneDrive*")) if p.is_dir()]
-    for label, p in shortcuts:
+    for label, p in osx.home_shortcuts(home):
         if p.is_dir() and is_allowed(str(p)):
             out.append({"label": label, "path": str(p), "shortcut": True})
     return out

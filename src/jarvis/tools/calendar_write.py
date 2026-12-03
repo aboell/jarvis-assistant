@@ -21,6 +21,7 @@ import httpx
 
 from ..config import PROJECT_ROOT
 from . import ToolRegistry, confirm_action, params
+from .. import platforms as osx
 from .calendar import GRAPH, MicrosoftAccount, _windows_tz, invalidate
 from ..persona import name as _name
 
@@ -63,7 +64,7 @@ class MsCalendar:
 
     def ready(self) -> str | None:
         return None if self.account.signed_in() else \
-            f"{self.label} isn't signed in for calendar changes yet (run jarvis.exe --calendar-login)"
+            f"{self.label} isn't signed in for calendar changes yet (run {osx.CLI} --calendar-login)"
 
     def _h(self):
         return {"Authorization": f"Bearer {self.account.token()}", "Prefer": f'outlook.timezone="{_windows_tz()}"'}
@@ -108,18 +109,15 @@ class MsCalendar:
 
 # ---------------------------------------------------------------- Google
 def _dpapi_save(path, text: str) -> None:
-    import win32crypt
-
+    """Keep a secret for this user only: Windows DPAPI, or the macOS Keychain."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(win32crypt.CryptProtectData(text.encode(), "Jarvis Google", None, None, None, 0))
+    path.write_bytes(osx.protect(text, f"Jarvis Google {path.stem}"))
 
 
 def _dpapi_load(path) -> str | None:
     if not path.exists():
         return None
-    import win32crypt
-
-    return win32crypt.CryptUnprotectData(path.read_bytes(), None, None, None, 0)[1].decode()
+    return osx.unprotect(path.read_bytes(), f"Jarvis Google {path.stem}")
 
 
 class GoogleCalendar:
@@ -146,9 +144,9 @@ class GoogleCalendar:
 
     def ready(self) -> str | None:
         try:
-            return None if self.creds() else "Google Calendar isn't signed in (run jarvis.exe --calendar-login)"
+            return None if self.creds() else f"Google Calendar isn't signed in (run {osx.CLI} --calendar-login)"
         except Exception as e:
-            return f"Google Calendar sign-in failed ({e}); run jarvis.exe --calendar-login"
+            return f"Google Calendar sign-in failed ({e}); run {osx.CLI} --calendar-login"
 
     def login(self) -> None:
         from google_auth_oauthlib.flow import InstalledAppFlow

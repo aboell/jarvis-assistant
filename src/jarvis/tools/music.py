@@ -7,17 +7,16 @@ Pause / skip / volume stay with the media_control tool (media keys).
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import os
 import re
-import shutil
 import subprocess
 import threading
 import webbrowser
 
 from . import ToolRegistry, params
+from .. import platforms as osx
 from ..browser import hand_over
 
 log = logging.getLogger(__name__)
@@ -73,39 +72,12 @@ def resolve(query: str, style: str) -> tuple[str, str]:
     return out
 
 
-# ---------------------------------------------------------------- Windows media sessions
-def _sessions_sync(action: str | None = None) -> list[dict]:
-    """List media sessions (and optionally pause every playing one)."""
-    from winrt.windows.media.control import (
-        GlobalSystemMediaTransportControlsSessionManager as Manager,
-        GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
-    )
-
-    async def run():
-        mgr = await Manager.request_async()
-        out = []
-        for s in mgr.get_sessions():
-            status = s.get_playback_info().playback_status
-            info = {"app": s.source_app_user_model_id, "playing": status == Status.PLAYING,
-                    "status": Status(status).name.lower()}
-            try:
-                p = await s.try_get_media_properties_async()
-                info.update(title=p.title, artist=p.artist)
-            except Exception:
-                pass
-            if action == "pause" and info["playing"]:
-                await s.try_pause_async()
-            out.append(info)
-        return out
-
-    return asyncio.run(run())
-
-
+# ---------------------------------------------------------------- media sessions (platforms)
 def _sessions(action: str | None = None) -> list[dict]:
     try:
-        # asyncio.run needs a thread without a running loop
+        # on its own thread: Windows' version runs asyncio, which needs a thread without a running loop
         box: dict = {}
-        t = threading.Thread(target=lambda: box.setdefault("r", _sessions_sync(action)), daemon=True)
+        t = threading.Thread(target=lambda: box.setdefault("r", osx.media_sessions(action)), daemon=True)
         t.start()
         t.join(5)
         return box.get("r", [])
@@ -121,31 +93,24 @@ def now_playing() -> str:
     lines = []
     for s in sorted(sessions, key=lambda s: not s["playing"]):
         what = " - ".join(x for x in (s.get("artist"), s.get("title")) if x) or "unknown"
-        app = s["app"].split("!")[0].split("_")[0].replace("MSEdge", "Edge")
+        app = s["app"]
         lines.append(f"{s['status']}: {what} ({app})")
     return "\n".join(lines)
 
 
 # ---------------------------------------------------------------- browser
-EDGE_DATA = os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\Edge\User Data")
-
-
 def _edge_exe() -> str | None:
-    for p in (r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe",
-              r"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe",
-              r"%LOCALAPPDATA%\Microsoft\Edge\Application\msedge.exe"):
-        p = os.path.expandvars(p)
-        if os.path.isfile(p):
-            return p
-    return shutil.which("msedge")
+    """Edge (on a Mac, Edge or Chrome): the browser with the signed-in profile and the HUD's app window."""
+    return osx.browser_exe()
 
 
-def edge_profile_dir(profile: str, data_dir: str = EDGE_DATA) -> str | None:
+def edge_profile_dir(profile: str, data_dir: str | None = None) -> str | None:
     """Edge profile folder ("Default", "Profile 3", ...) for a signed-in account email, a profile's
     display name, or a folder name. Looked up each time, since Edge may renumber its profiles."""
     want = profile.strip().lower()
     if not want:
         return None
+    data_dir = data_dir or osx.browser_data_dir()
     try:
         with open(os.path.join(data_dir, "Local State"), encoding="utf-8") as f:
             cache = json.load(f).get("profile", {}).get("info_cache", {})
@@ -166,7 +131,8 @@ def open_music(url: str, profile: str = "") -> None:
         exe, folder = _edge_exe(), edge_profile_dir(profile)
         if exe and folder:
             subprocess.Popen([exe, f"--profile-directory={folder}", url],
-                             creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
+                             creationflags=getattr(subprocess, "DETACHED_PROCESS", 0),
+                             start_new_session=not hasattr(subprocess, "DETACHED_PROCESS"))
             return
         log.warning("Edge profile %r not found (edge=%s); using the default browser", profile, exe)
     webbrowser.open(url)
@@ -211,7 +177,7 @@ def register(reg: ToolRegistry, cfg) -> None:
     )
     reg.add(
         "now_playing",
-        "What music or media is playing on this PC right now.",
+        f"What music or media is playing on this {osx.COMPUTER} right now.",
         params({}),
         now_playing,
     )

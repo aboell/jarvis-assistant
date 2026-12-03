@@ -2,3 +2,6 @@
 *.cmd text eol=crlf
 *.bat text eol=crlf
 *.ps1 text eol=crlf
+# Mac launchers and shell scripts need LF line endings (bash reads a CR as part of each command)
+*.command text eol=lf
+*.sh text eol=lf

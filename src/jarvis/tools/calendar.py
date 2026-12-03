@@ -5,7 +5,7 @@
 * Any iCalendar (.ics) feed, e.g. Google Calendar's "Secret address in iCal
   format" — read-only, no OAuth needed.
 
-The Microsoft token cache is encrypted with Windows DPAPI (msal-extensions).
+The Microsoft token cache is encrypted with Windows DPAPI, or kept in the macOS Keychain (msal-extensions).
 """
 
 from __future__ import annotations
@@ -36,11 +36,20 @@ def _cache():
     global _cache_obj
     with _cache_lock:
         if _cache_obj is None:
-            from msal_extensions import FilePersistenceWithDataProtection, PersistedTokenCache
+            from msal_extensions import PersistedTokenCache
+
+            from .. import platforms as osx
 
             CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
-            _cache_obj = PersistedTokenCache(FilePersistenceWithDataProtection(str(CACHE_PATH)))
+            # Windows: a DPAPI-encrypted file; macOS: the Keychain
+            _cache_obj = PersistedTokenCache(osx.token_persistence(str(CACHE_PATH)))
         return _cache_obj
+
+
+def _cli() -> str:
+    from .. import platforms as osx
+
+    return osx.CLI
 
 
 # ---------------------------------------------------------------- Microsoft
@@ -90,7 +99,7 @@ class MicrosoftAccount:
         acc = self._match()
         result = self.app.acquire_token_silent(scopes or self.scopes, account=acc[0]) if acc else None
         if not result or "access_token" not in result:
-            raise RuntimeError("not signed in (run jarvis.exe --calendar-login)")
+            raise RuntimeError(f"not signed in (run {_cli()} --calendar-login)")
         return result["access_token"]
 
     def events(self, start: datetime, end: datetime) -> list[dict]:
@@ -135,14 +144,10 @@ class MicrosoftAccount:
 
 
 def _windows_tz() -> str:
-    try:
-        import winreg
+    """This computer's time zone for Microsoft Graph (a Windows name, or an IANA name on a Mac)."""
+    from .. import platforms as osx
 
-        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
-                            r"SYSTEM\CurrentControlSet\Control\TimeZoneInformation") as k:
-            return winreg.QueryValueEx(k, "TimeZoneKeyName")[0]
-    except Exception:
-        return "UTC"
+    return osx.local_timezone()
 
 
 # ---------------------------------------------------------------- iCal feeds

@@ -241,22 +241,9 @@ class MiniHud:
     def _open_hud(self) -> None:
         """Bring the browser window showing the HUD to the front (or open the HUD)."""
         try:
-            import win32con
-            import win32gui
+            from .. import platforms as osx
 
-            want = f"{self.name} HUD".lower()
-            found = []
-            win32gui.EnumWindows(lambda h, _: found.append(h) if want in win32gui.GetWindowText(h).lower()
-                                 and win32gui.IsWindowVisible(h) else None, None)
-            if found:
-                h = found[0]
-                if win32gui.IsIconic(h):
-                    win32gui.ShowWindow(h, win32con.SW_RESTORE)
-                import win32api
-
-                win32api.keybd_event(0x12, 0, 0, 0)          # Alt: lets Windows hand over the focus
-                win32api.keybd_event(0x12, 0, 2, 0)
-                win32gui.SetForegroundWindow(h)
+            if osx.focus_window(f"{self.name} HUD"):
                 return
         except Exception as e:
             log.warning("couldn't bring the HUD to the front: %s", e)

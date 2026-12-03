@@ -1,10 +1,10 @@
 """File search: find files by name (or by contents), then open or show them.
 
 Searches only the folders in `[filesystem] allowed`. Locations covered by the
-Windows Search index are queried through it (instant, and it can search inside
-documents); other allowed locations get a file-name index that Jarvis builds in
-the background (SQLite, refreshed daily). Opening is limited to allowed folders
-and never runs programs or scripts.
+Windows Search index (on a Mac, Spotlight) are queried through it (instant, and it
+can search inside documents); other allowed locations get a file-name index that
+Jarvis builds in the background (SQLite, refreshed daily). Opening is limited to
+allowed folders and never runs programs or scripts.
 """
 
 from __future__ import annotations
@@ -18,6 +18,8 @@ import threading
 import time
 from datetime import datetime, timedelta
 
+from .. import platforms as osx
+from ..platforms.common import RUNNABLE
 from ..web import fs
 from . import ToolRegistry, params
 
@@ -40,12 +42,14 @@ KINDS = {
 }
 KINDS.update(photo=KINDS["image"], picture=KINDS["image"], music=KINDS["audio"], excel=KINDS["spreadsheet"],
              powerpoint=KINDS["presentation"], doc=KINDS["word"], movie=KINDS["video"])
-# Never launched by open_file (shown in Explorer instead).
-RUNNABLE = {".exe", ".msi", ".bat", ".cmd", ".com", ".scr", ".ps1", ".psm1", ".vbs", ".vbe", ".js", ".jse", ".wsf",
-            ".wsh", ".hta", ".lnk", ".url", ".reg", ".jar", ".py", ".pyw", ".msc", ".cpl", ".appref-ms", ".application",
-            ".scf", ".inf", ".sys", ".dll"}
+# RUNNABLE (platforms.common): never launched by open_file (shown in the file manager instead).
 SKIP_DIRS = {"$recycle.bin", "system volume information", "filehistory", "node_modules", ".git", "__pycache__",
-             ".venv", "venv", ".cache", "appdata", ".tox", ".mypy_cache", ".pytest_cache", "windowsapps"}
+             ".venv", "venv", ".cache", "appdata", ".tox", ".mypy_cache", ".pytest_cache", "windowsapps",
+             # macOS
+             ".trash", ".trashes", ".spotlight-v100", ".fseventsd", ".documentrevisions-v100", ".temporaryitems"}
+# Whole folders the index skips: on a Mac, ~/Library (app data, like Windows' AppData; reading it would
+# also set off macOS privacy prompts for Mail, Photos and other apps' data).
+SKIP_PATHS = {os.path.join(os.path.expanduser("~"), "Library")} if osx.MAC else set()
 REFRESH_HOURS = 24
 
 _last: list[dict] = []
@@ -91,20 +95,35 @@ def _human(n: int) -> str:
 
 
 def _location_prefix(location: str, roots: list[str]) -> str | None:
-    """'G drive' / 'downloads' / 'D:\\Photos' -> a path prefix inside the allowed roots."""
+    """'G drive' / 'downloads' / 'D:\\Photos' (on a Mac: 'the Photos drive' / '/Volumes/Photos') -> a path
+    prefix inside the allowed roots."""
     loc = (location or "").strip().strip('"')
     if not loc:
         return None
-    m = re.fullmatch(r"(?i)([a-z])(?::\\?|\s*drive)?", loc)
-    if m:
-        return m.group(1).upper() + ":\\"
-    if re.match(r"(?i)^[a-z]:\\", loc):
-        return loc
-    home = os.path.expanduser("~")
-    known = {"documents": "Documents", "downloads": "Downloads", "desktop": "Desktop", "pictures": "Pictures",
-             "music": "Music", "videos": "Videos", "onedrive": "OneDrive"}
     key = loc.lower().removeprefix("my ").removeprefix("the ").strip()
     alias_key = re.sub(r"\s+(drive|folder|disk)$", "", key)
+    if osx.WINDOWS:
+        m = re.fullmatch(r"(?i)([a-z])(?::\\?|\s*drive)?", loc)
+        if m:
+            return m.group(1).upper() + ":\\"
+        if re.match(r"(?i)^[a-z]:\\", loc):
+            return loc
+    else:
+        if loc.startswith(("/", "~")):
+            return os.path.expanduser(loc)
+        if alias_key in ("macintosh hd", "mac", "this mac", "computer", "main", "startup"):
+            return "/"
+        try:                                 # another disk: /Volumes/<name>
+            for v in os.listdir("/Volumes"):
+                if v.lower() == alias_key:
+                    return os.path.join("/Volumes", v)
+        except OSError:
+            pass
+    home = os.path.expanduser("~")
+    known = {"documents": "Documents", "downloads": "Downloads", "desktop": "Desktop", "pictures": "Pictures",
+             "music": "Music", "videos": "Movies" if osx.MAC else "Videos", "movies": "Movies",
+             "onedrive": "OneDrive", "icloud": os.path.join("Library", "Mobile Documents", "com~apple~CloudDocs")}
+    known["icloud drive"] = known["icloud"]
     for k in (key, alias_key):           # [filesystem.aliases], e.g. media = 'M:\'
         if k in ALIASES:
             return ALIASES[k]
@@ -121,8 +140,11 @@ def _location_prefix(location: str, roots: list[str]) -> str | None:
 
 
 def _within(path: str, prefix: str) -> bool:
-    return os.path.normcase(path).startswith(os.path.normcase(prefix.rstrip("\\") + "\\")) or \
-        os.path.normcase(path) == os.path.normcase(prefix.rstrip("\\"))
+    base = prefix.rstrip("\\/") or os.sep
+    if base == os.sep:
+        return os.path.normcase(path).startswith(os.sep)
+    return os.path.normcase(path).startswith(os.path.normcase(base + os.sep)) or \
+        os.path.normcase(path) == os.path.normcase(base)
 
 
 # ---------------------------------------------------------------- Windows Search
@@ -195,9 +217,71 @@ def _scope(root: str) -> str:
     return "file:" + root.replace("\\", "/").rstrip("/") + ("/" if re.fullmatch(r"[A-Za-z]:\\?", root) else "")
 
 
+# ---------------------------------------------------------------- Spotlight (macOS)
+class SpotlightSearch:
+    """macOS: Spotlight (mdfind) in place of Windows Search, with the same two jobs: names in folders
+    Jarvis hasn't indexed yet, and words inside documents."""
+
+    def covers(self, root: str) -> bool:
+        try:
+            r = subprocess.run(["mdutil", "-s", root], capture_output=True, text=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            return False
+        out = r.stdout.lower()
+        return "enabled" in out and "disabled" not in out
+
+    @staticmethod
+    def query(words, exts, since, folders, content) -> str:
+        q = lambda w: w.replace("\\", "").replace('"', "").replace("*", "")
+        parts = []
+        if content:
+            parts += [f'kMDItemTextContent == "*{q(w)}*"cd' for w in words]
+        elif words:                          # at least one word in the name (all words in the path: below)
+            parts.append("(" + " || ".join(f'kMDItemFSName == "*{q(w)}*"cd' for w in words) + ")")
+        if exts:
+            parts.append("(" + " || ".join(f'kMDItemFSName == "*{q(e)}"c' for e in exts) + ")")
+        if folders:
+            parts.append('kMDItemContentType == "public.folder"')
+        if since:
+            from datetime import timezone
+
+            parts.append(f"kMDItemFSContentChangeDate >= $time.iso("
+                         f"{since.astimezone(timezone.utc):%Y-%m-%dT%H:%M:%SZ})")
+        return " && ".join(parts) or 'kMDItemFSName == "*"'
+
+    def search(self, roots, words, exts, since, folders, content, limit) -> list[dict]:
+        if not roots:
+            return []
+        expr = self.query(words, exts, since, folders, content)
+        paths: list[str] = []
+        for root in roots:
+            try:
+                r = subprocess.run(["mdfind", "-onlyin", root, expr], capture_output=True, text=True,
+                                   encoding="utf-8", errors="replace", timeout=15)
+            except (OSError, subprocess.SubprocessError) as e:
+                log.info("Spotlight search failed in %s: %s", root, e)
+                continue
+            paths += r.stdout.splitlines()[:2000]
+        out = []
+        lower_words = [w.lower() for w in words]
+        for path in paths:
+            low = path.lower()
+            if any(s in low for s in ("/library/", "/.trash/")):
+                continue
+            if not content and not all(w in low for w in lower_words):
+                continue
+            try:
+                st = os.stat(path)
+            except OSError:
+                continue
+            out.append({"path": path, "size": st.st_size, "is_dir": os.path.isdir(path), "mtime": st.st_mtime})
+        out.sort(key=lambda h: -h["mtime"])
+        return out[:200]
+
+
 # ---------------------------------------------------------------- own name index
 class NameIndex:
-    """File-name index for allowed folders that Windows Search doesn't cover."""
+    """File-name index for allowed folders that Windows Search (Spotlight) doesn't cover."""
 
     def __init__(self, db_path: str):
         self.db_path = db_path
@@ -251,7 +335,7 @@ class NameIndex:
                                 if e.is_symlink():
                                     continue
                                 if is_dir:
-                                    if e.name.lower() in SKIP_DIRS or e.name.startswith("$"):
+                                    if e.name.lower() in SKIP_DIRS or e.name.startswith("$") or e.path in SKIP_PATHS:
                                         continue
                                     stack.append(e.path)
                                     st_size, st_mtime = 0, e.stat(follow_symlinks=False).st_mtime
@@ -318,9 +402,9 @@ class NameIndex:
         if since:
             where.append("files.mtime >= ?")
             args.append(since.timestamp())
-        if prefix:
+        if prefix and (prefix.rstrip("\\/") or os.sep) != os.sep:
             where.append("files.path LIKE ?")
-            args.append(prefix.rstrip("\\") + "\\%")
+            args.append(prefix.rstrip("\\/") + os.sep + "%")
         sql = (f"SELECT files.path, files.size, files.mtime, files.is_dir FROM {frm} "
                f"WHERE {' AND '.join(where)} ORDER BY files.mtime DESC LIMIT ?")
         with self._db() as db:
@@ -331,13 +415,13 @@ class NameIndex:
 # ---------------------------------------------------------------- tools
 class FileSearch:
     """Name searches come from Jarvis's own index of every allowed folder (rebuilt in the
-    background at startup and every `rescan_hours`); Windows Search adds matches inside
-    documents, and stands in for any folder whose first index build hasn't finished."""
+    background at startup and every `rescan_hours`); Windows Search (Spotlight on a Mac) adds matches
+    inside documents, and stands in for any folder whose first index build hasn't finished."""
 
     def __init__(self, allowed: list[str], db_path: str, rescan_on_start: bool = True,
                  rescan_hours: float = REFRESH_HOURS, start: bool = True):
         self.roots = [os.path.abspath(os.path.expandvars(os.path.expanduser(r))) for r in allowed]
-        self.ws = WindowsSearch()
+        self.ws = SpotlightSearch() if osx.MAC else WindowsSearch()
         self.index = NameIndex(db_path)
         self.ws_roots: list[str] = []          # covered by Windows Search
         self.reg = None                        # the tool registry (to know about remote requests)
@@ -359,7 +443,8 @@ class FileSearch:
 
     def _maintain(self) -> None:
         self.ws_roots = [r for r in self.roots if self.ws.covers(r)]
-        log.info("file search: roots %s (Windows Search covers %s)", self.roots, self.ws_roots)
+        log.info("file search: roots %s (%s covers %s)", self.roots,
+                 "Spotlight" if osx.MAC else "Windows Search", self.ws_roots)
         self.ready.set()
         first = True
         while True:
@@ -412,7 +497,7 @@ class FileSearch:
                     h["inside"] = True
                 hits += inside
         except Exception as e:
-            log.warning("Windows Search query failed: %s", e)
+            log.warning("%s query failed: %s", "Spotlight" if osx.MAC else "Windows Search", e)
 
         phrase = " ".join(words)
 
@@ -447,7 +532,7 @@ class FileSearch:
         return (head + "\n".join(lines) + note +
                 "\n\nTell the user the best few by name and folder (shorten long paths), most likely first; "
                 + ("offer details (file_info) on one." if self.reg is not None and self.reg.remote else
-                   "offer to open one or show it in File Explorer."))
+                   f"offer to open one or show it in {osx.FILE_MANAGER}."))
 
     def _remote(self) -> bool:
         return self.reg is not None and getattr(self.reg, "remote", False)
@@ -483,7 +568,7 @@ class FileSearch:
             path = _last[number - 1]["path"]
         if not path:
             return "Which file? Give its number from the last search or its path."
-        if re.fullmatch(r"\s*[A-Za-z]:?\s*", path):          # "D" / "D:" -> the drive itself
+        if osx.WINDOWS and re.fullmatch(r"\s*[A-Za-z]:?\s*", path):   # "D" / "D:" -> the drive itself
             path = path.strip()[0].upper() + ":\\"
         elif not os.path.isabs(path):                         # "downloads", "media", "G drive"
             path = _location_prefix(path, self.roots) or path
@@ -492,20 +577,22 @@ class FileSearch:
             return "That file isn't in the folders I'm allowed to access."
         if not os.path.exists(path):
             return f"{path} no longer exists."
-        name = os.path.basename(path.rstrip("\\")) or path
-        if os.path.isdir(path):
+        name = os.path.basename(path.rstrip("\\/")) or path
+        fm = osx.FILE_MANAGER
+        runnable = os.path.splitext(path.rstrip("\\/"))[1].lower() in RUNNABLE    # a Mac .app is a folder
+        if os.path.isdir(path) and not runnable:
             if action == "explorer":
-                os.startfile(path)  # noqa: S606 - a folder in an allowed location
-                return f"Opened {name} in File Explorer."
+                osx.open_path(path)  # a folder in an allowed location
+                return f"Opened {name} in {fm}."
             if action != "show":
-                # drives and folders open in the HUD's FILESYSTEM map, not File Explorer
+                # drives and folders open in the HUD's FILESYSTEM map, not the file manager
                 return self.show_file_map(path)
-        if action == "show" or os.path.splitext(path)[1].lower() in RUNNABLE:
-            subprocess.Popen(["explorer.exe", "/select,", path])
-            if action != "show":
-                return f"{name} is a program or script, so I won't run it; I've shown it in File Explorer instead."
-            return f"Showing {name} in File Explorer."
-        os.startfile(path)  # noqa: S606 - document/folder in an allowed location, not a program
+        if action in ("show", "explorer") or runnable:
+            osx.reveal(path)
+            if action not in ("show", "explorer"):
+                return f"{name} is a program or script, so I won't run it; I've shown it in {fm} instead."
+            return f"Showing {name} in {fm}."
+        osx.open_path(path)  # document in an allowed location, not a program
         return f"Opened {name}."
 
     def file_info(self, number: int = 0, path: str = "") -> str:
@@ -567,11 +654,12 @@ def register(reg: ToolRegistry, cfg) -> None:
     fsr.reg = reg
     reg.add(
         "search_files",
-        "Search the user's files and folders on this PC and list matches (numbered). Use for 'find my ...', "
+        f"Search the user's files and folders on this {osx.COMPUTER} and list matches (numbered). Use for 'find my ...', "
         "'where is ...', 'search my files for ...'. query = words from the file name (or from inside the file "
         "with search_inside=true; name search automatically falls back to searching inside documents). "
-        "kind: " + ", ".join(sorted(set(KINDS) | {"folder"})) + ". location: a drive ('G'), a known folder "
-        "('downloads', 'documents', 'desktop', 'pictures') or a top-level folder name"
+        "kind: " + ", ".join(sorted(set(KINDS) | {"folder"})) + ". location: "
+        + ("a drive ('G'), " if osx.WINDOWS else "a disk ('Photos' for /Volumes/Photos), ")
+        + "a known folder ('downloads', 'documents', 'desktop', 'pictures') or a top-level folder name"
         + ("; also " + ", ".join(f"'{k}' = {v}" for k, v in ALIASES.items()) if ALIASES else "")
         + ". Searchable: " + ", ".join(fsr.roots) + ".",
         params({
@@ -586,10 +674,10 @@ def register(reg: ToolRegistry, cfg) -> None:
     )
     reg.add(
         "open_file",
-        "Open a file or folder from the last search_files results (by number) or by path, or show it in File "
-        "Explorer (action 'show'). Programs and scripts are never run, only shown. Drives and folders open in "
-        "the HUD's FILESYSTEM map; action 'explorer' opens a folder in File Explorer instead (only when the "
-        "user says File Explorer / Explorer).",
+        f"Open a file or folder from the last search_files results (by number) or by path, or show it in "
+        f"{osx.FILE_MANAGER} (action 'show'). Programs and scripts are never run, only shown. Drives and folders "
+        f"open in the HUD's FILESYSTEM map; action 'explorer' opens a folder in {osx.FILE_MANAGER} instead (only "
+        f"when the user says {osx.FILE_MANAGER}).",
         params({
             "number": {"type": "integer"},
             "path": {"type": "string"},
@@ -609,9 +697,10 @@ def register(reg: ToolRegistry, cfg) -> None:
         "show_file_map",
         "Open a drive or folder on the HUD screen (its FILESYSTEM map) and get its largest items. This is how "
         "drives and folders are opened: use it for 'open drive D', 'open my downloads folder', 'show me my "
-        "files', 'what's taking up space', 'show the media drive', 'how full are my drives'. Only use File "
-        "Explorer when the user explicitly says File Explorer. location: a drive ('D'), a known folder "
-        "('downloads'), an alias, a full path, or empty for the whole PC.",
+        f"files', 'what's taking up space', 'show the media drive', 'how full are my drives'. Only use "
+        f"{osx.FILE_MANAGER} when the user explicitly says {osx.FILE_MANAGER}. location: "
+        + ("a drive ('D')" if osx.WINDOWS else "a disk ('Photos')")
+        + f", a known folder ('downloads'), an alias, a full path, or empty for the whole {osx.COMPUTER}.",
         params({"location": {"type": "string"}}),
         fsr.show_file_map,
     )

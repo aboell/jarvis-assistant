@@ -2,11 +2,6 @@
 
 from __future__ import annotations
 
-import ctypes
-import os
-import shutil
-import subprocess
-import sys
 import time
 import webbrowser
 from datetime import datetime
@@ -15,6 +10,7 @@ from urllib.parse import urlparse
 import psutil
 
 from . import ToolRegistry, params
+from .. import platforms as osx
 from ..browser import hand_over
 
 
@@ -38,7 +34,10 @@ def make_open_app(apps: dict[str, str]):
                 + ", ".join(sorted(apps))
                 + ". If the user meant a website, call open_url with its address instead (e.g. https://www.youtube.com)."
             )
-        os.startfile(target)  # value comes from config, never from the model
+        try:
+            osx.open_app(target)  # value comes from config, never from the model
+        except Exception as e:  # noqa: BLE001
+            return f"Couldn't open {key}: {e}"
         return f"Opened {key}."
 
     return open_app
@@ -56,53 +55,19 @@ def open_url(url: str) -> str:
     return f"Opened {parsed.netloc} in the browser."
 
 
-# Windows virtual-key codes for media keys
-_MEDIA_KEYS = {
-    "play_pause": 0xB3,
-    "next": 0xB0,
-    "previous": 0xB1,
-    "stop": 0xB2,
-    "volume_up": 0xAF,
-    "volume_down": 0xAE,
-    "mute": 0xAD,
-}
-
-
 def media_control(action: str, times: int = 1) -> str:
-    vk = _MEDIA_KEYS.get(action)
-    if vk is None:
-        return f"Unknown action. Use one of: {', '.join(_MEDIA_KEYS)}."
-    if sys.platform != "win32":
-        return "Media keys are only supported on Windows."
+    if action not in osx.MEDIA_ACTIONS:
+        return f"Unknown action. Use one of: {', '.join(osx.MEDIA_ACTIONS)}."
     times = max(1, min(int(times), 25))
-    user32 = ctypes.windll.user32
-    for _ in range(times):
-        user32.keybd_event(vk, 0, 0, 0)
-        user32.keybd_event(vk, 0, 2, 0)  # KEYEVENTF_KEYUP
-        time.sleep(0.03)
+    try:
+        osx.media_key(action, times)
+    except Exception as e:  # noqa: BLE001
+        return f"Couldn't send {action}: {e}"
     return f"Sent {action}" + (f" x{times}." if times > 1 else ".")
 
 
 def _gpu_status() -> dict | None:
-    exe = shutil.which("nvidia-smi")
-    if not exe:
-        return None
-    try:
-        out = subprocess.run(
-            [exe, "--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu",
-             "--format=csv,noheader,nounits"],
-            capture_output=True, text=True, timeout=5, check=True,
-        ).stdout.strip().splitlines()[0]
-        name, util, used, total, temp = [s.strip() for s in out.split(",")]
-        return {
-            "name": name,
-            "utilization_percent": int(util),
-            "vram_used_mb": int(used),
-            "vram_total_mb": int(total),
-            "temperature_c": int(temp),
-        }
-    except Exception:
-        return None
+    return osx.gpu_status()
 
 
 def system_status() -> dict:
@@ -116,7 +81,7 @@ def system_status() -> dict:
         "disks": {},
     }
     for part in psutil.disk_partitions(all=False):
-        if "cdrom" in part.opts or not part.fstype:
+        if "cdrom" in part.opts or not part.fstype or part.mountpoint.startswith("/System/Volumes/"):
             continue
         try:
             u = psutil.disk_usage(part.mountpoint)
@@ -150,14 +115,14 @@ def register(reg: ToolRegistry, cfg) -> None:
         "open_app",
         "Open an app. Allowed: " + ", ".join(sorted(cfg.apps)) + ". Not for drives or folders ('open drive D', "
         "'open my downloads'): those open on the HUD with show_file_map. Use 'file explorer' only when the user "
-        "explicitly asks for File Explorer.",
+        f"explicitly asks for {osx.FILE_MANAGER}.",
         params({"name": {"type": "string"}}, ["name"]),
-        make_open_app(cfg.apps),
+        make_open_app({k: v for k, v in cfg.apps.items() if osx.map_app(v)}),
     )
 
     reg.add(
         "open_url",
-        "Open any website or web page in the user's browser on the PC: 'open YouTube', 'go to amazon.com', "
+        f"Open any website or web page in the user's browser on the {osx.COMPUTER}: 'open YouTube', 'go to amazon.com', "
         "'pull up the NWS radar'. For a site's name, use its usual address (https://www.youtube.com).",
         params({"url": {"type": "string", "description": "Full http(s) URL"}}, ["url"]),
         open_url,
@@ -167,7 +132,7 @@ def register(reg: ToolRegistry, cfg) -> None:
         "media_control",
         "Media playback and volume keys. Each volume step is about 2%.",
         params({
-            "action": {"type": "string", "enum": list(_MEDIA_KEYS)},
+            "action": {"type": "string", "enum": list(osx.MEDIA_ACTIONS)},
             "times": {"type": "integer"},
         }, ["action"]),
         media_control,
@@ -181,7 +146,7 @@ def register(reg: ToolRegistry, cfg) -> None:
 
     reg.add(
         "system_status",
-        "This PC's CPU, RAM, disk, GPU and uptime; optionally the top processes.",
+        f"This {osx.COMPUTER}'s CPU, RAM, disk, GPU and uptime; optionally the top processes.",
         params({"include_processes": {"type": "boolean"}}),
         status,
     )

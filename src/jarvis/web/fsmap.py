@@ -21,14 +21,19 @@ import time
 
 import psutil
 
+from .. import platforms as osx
+
 log = logging.getLogger(__name__)
 
 PC = "PC"                      # path of the whole-PC overview
 TOP_FILES = 16                 # largest files remembered per folder
 
 
+SEP = os.sep
+
+
 def _key(p: str) -> str:
-    return os.path.normcase(p).rstrip("\\/")
+    return os.path.normcase(p).rstrip("\\/") or os.sep     # "/" (a Mac's whole disk) stays "/"
 
 
 class _Dir:
@@ -89,11 +94,11 @@ class FsMap:
         def get(key: str, path: str) -> _Dir:
             d = dirs.get(key)
             if d is None:
-                d = dirs[key] = _Dir(path.rpartition("\\")[2], path)
+                d = dirs[key] = _Dir(path.rpartition(SEP)[2], path)
             return d
 
         for path, size, is_dir in db.execute("SELECT path, size, is_dir FROM files WHERE root=?", (root,)):
-            parent_path = path.rpartition("\\")[0]
+            parent_path = path.rpartition(SEP)[0] or SEP
             pk = _key(parent_path)
             if is_dir:
                 get(_key(path), path)
@@ -102,17 +107,17 @@ class FsMap:
                 size = size or 0
                 p.size += size
                 p.files += 1
-                item = (size, path.rpartition("\\")[2])
+                item = (size, path.rpartition(SEP)[2])
                 if len(p.top) < TOP_FILES:
                     heapq.heappush(p.top, item)
                 elif size > p.top[0][0]:
                     heapq.heapreplace(p.top, item)
         # link folders to parents, then add sizes upward, deepest first
-        for k in sorted(dirs, key=lambda k: k.count("\\"), reverse=True):
+        for k in sorted(dirs, key=lambda k: k.count(SEP), reverse=True):
             if k == rk:
                 continue
             d = dirs[k]
-            parent = dirs.get(k.rpartition("\\")[0])
+            parent = dirs.get(_key(k.rpartition(SEP)[0] or SEP))
             if parent is None:
                 continue
             parent.kids.append(d)
@@ -157,7 +162,7 @@ class FsMap:
                 node["children"].append(self._node(it, depth + 1, keep, top, budget))
             else:
                 n, s = it
-                node["children"].append({"name": n, "path": d.path + ("" if d.path.endswith("\\") else "\\") + n,
+                node["children"].append({"name": n, "path": d.path + ("" if d.path.endswith(SEP) else SEP) + n,
                                          "size": s, "file": True})
         # everything not shown (including small files not remembered individually)
         other = d.size - sum(c["size"] for c in node["children"])
@@ -181,7 +186,7 @@ class FsMap:
                 return None
             root = self._node(d, 0, keep_depth, top)
             disk = _disk(d.path)
-            if disk and _key(d.path) == _key(os.path.splitdrive(d.path)[0] + "\\"):
+            if disk and _key(d.path) == _key(osx.volume_of(d.path)):
                 _add_unindexed(root, disk["used"])
         with self._lock:
             built = min(self.built.values()) if self.built else 0
@@ -192,24 +197,24 @@ class FsMap:
         return out
 
     def _pc(self, keep: int, top: int) -> dict:
-        """This PC -> drives -> allowed folders. Drive sizes are the drive's used space."""
+        """This PC (Mac) -> drives (disks) -> allowed folders. Drive sizes are the drive's used space."""
         with self._lock:
             roots = [r for r in self.roots if _key(r) in self.trees.get(r, {})]
             dirs = {r: self.trees[r][_key(r)] for r in roots}
         drives: dict[str, list[str]] = {}
         for r in roots:
-            drives.setdefault(os.path.splitdrive(r)[0].upper() + "\\", []).append(r)
-        pc = {"name": "This PC", "path": PC, "size": 0, "files": 0, "dirs": 0, "children": []}
+            drives.setdefault(osx.volume_of(r), []).append(r)
+        pc = {"name": f"This {osx.COMPUTER}", "path": PC, "size": 0, "files": 0, "dirs": 0, "children": []}
         share = max(2000, self.BUDGET // max(1, len(roots)))       # each mapped folder gets its share
         for drv, rs in sorted(drives.items()):
             disk = _disk(drv)
             if len(rs) == 1 and _key(rs[0]) == _key(drv):        # the whole drive is mapped
                 node = self._node(dirs[rs[0]], 1, keep, top, [share])
-                node["name"] = drv.rstrip("\\")
+                node["name"] = osx.volume_label(drv)
                 if disk:
                     _add_unindexed(node, disk["used"])
             else:                                                 # only some folders on it
-                node = {"name": drv.rstrip("\\"), "path": drv, "size": 0, "files": 0, "dirs": 0, "children": []}
+                node = {"name": osx.volume_label(drv), "path": drv, "size": 0, "files": 0, "dirs": 0, "children": []}
                 for r in rs:
                     child = self._node(dirs[r], 2, keep, top, [share])
                     child["name"] = r
@@ -217,7 +222,7 @@ class FsMap:
                 for k in ("size", "files", "dirs"):
                     node[k] = sum(c[k] for c in node["children"])
                 if disk and disk["used"] > node["size"]:
-                    node["children"].append({"name": f"rest of {drv.rstrip(chr(92))} (not mapped)", "path": drv,
+                    node["children"].append({"name": f"rest of {osx.volume_label(drv)} (not mapped)", "path": drv,
                                              "other": True, "file": True, "size": disk["used"] - node["size"]})
                     node["size"] = disk["used"]
                 node["children"].sort(key=lambda c: c["size"], reverse=True)

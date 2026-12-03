@@ -51,6 +51,16 @@ business or network is in this repository. Every personal detail lives in the us
 - LINK TO ...: a second device uses the main Jarvis as if sitting at it (views, files, announcements,
   tools), with read-only linked settings.
 
+## In progress: macOS (branch `mac-port`)
+
+- Done: `src/jarvis/platforms/` (Windows and Mac behind the same functions), `Start-Jarvis.command`,
+  Keychain secrets, Spotlight search, Finder, `pbcopy`, media keys and Music / Spotify, CoreAudio meeting
+  detection, This Mac's disks in the FILESYSTEM map, restart from the HUD, tests on both in GitHub Actions.
+- To test on a real Mac: voice (microphone permission, wake word, speech), the HUD window, permissions
+  prompts, media keys, meeting muting.
+- Later: lowering other apps' volume while Jarvis talks, the mini HUD window (Tk needs the main thread on
+  macOS), texts from the Messages app (read-only, with Full Disk Access), Time Machine in place of SyncBack.
+
 ## Next
 
 - Defaults in one place: `config.example.toml` as the base layer under `config.toml`, instead of defaults

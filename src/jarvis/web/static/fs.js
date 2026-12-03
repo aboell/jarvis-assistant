@@ -135,12 +135,15 @@
   function pathAbove(path) {
     if (!path || path === "PC") return null;
     const p = normP(path);
-    if (rootPaths.some((r) => normP(r) === p) || /^[a-z]:$/.test(p)) return "PC";
-    const i = path.replace(/[\\/]+$/, "").lastIndexOf("\\");
+    if (rootPaths.some((r) => normP(r) === p) || /^[a-z]:$/.test(p) || p === "") return "PC";
+    const sep = path.includes("\\") ? "\\" : "/";          // Windows or Mac paths
+    const i = path.replace(/[\\/]+$/, "").lastIndexOf(sep);
     if (i < 0) return "PC";
     let up = path.slice(0, i);
     if (/^[A-Za-z]:$/.test(up)) up += "\\";
-    const inside = rootPaths.some((r) => normP(up) === normP(r) || normP(up).startsWith(normP(r) + "\\"));
+    if (up === "") up = "/";                                 // a Mac's whole disk
+    const inside = rootPaths.some((r) => normP(up) === normP(r) || normP(up).startsWith(normP(r) + sep)
+      || (normP(r) === "" && up.startsWith("/")));
     return inside ? up : "PC";
   }
   function goUp() {

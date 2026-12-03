@@ -2,9 +2,9 @@
 
 * Microsoft 365 accounts: Microsoft Graph /me/sendMail (delegated Mail.Send; a copy is
   kept in Sent Items). People.Read finds recipients by name. Same Entra app and DPAPI
-  token cache as the calendar; sign in once with:  jarvis.exe --email-login
+  token cache as the calendar; sign in once with:  jarvis.exe --email-login (Mac: .venv/bin/jarvis)
 * Gmail: smtp.gmail.com with a Google app password (needs 2-Step Verification),
-  stored encrypted with Windows DPAPI in data/; set it with:  jarvis.exe --email-login
+  stored encrypted with Windows DPAPI in data/ (on a Mac, in the Keychain); set it with:  --email-login
 
 Nothing is ever sent without the user's yes to a read-back of the exact email: at the
 desk through the normal confirmation (voice or HUD); from the car app, Jarvis reads it
@@ -55,26 +55,32 @@ def folder_words(s: str, drop: bool = True) -> set[str]:
     return ws - FOLDER_NOISE if drop else ws
 
 
+def _cli() -> str:
+    from .. import platforms as osx
+
+    return osx.CLI
+
+
 # ---------------------------------------------------------------- secrets (Gmail app password)
 def _secret_path(address: str):
     return SECRETS / f"smtp_{re.sub(r'[^a-z0-9]+', '_', address.lower())}.bin"
 
 
 def save_password(address: str, password: str) -> None:
-    import win32crypt
+    """Kept for this user only: Windows DPAPI in data/, or the macOS Keychain."""
+    from .. import platforms as osx
 
     SECRETS.mkdir(parents=True, exist_ok=True)
-    blob = win32crypt.CryptProtectData(password.encode(), "Jarvis mail", None, None, None, 0)
-    _secret_path(address).write_bytes(blob)
+    _secret_path(address).write_bytes(osx.protect(password, f"Jarvis mail {address.lower()}"))
 
 
 def load_password(address: str) -> str | None:
     p = _secret_path(address)
     if not p.exists():
         return None
-    import win32crypt
+    from .. import platforms as osx
 
-    return win32crypt.CryptUnprotectData(p.read_bytes(), None, None, None, 0)[1].decode()
+    return osx.unprotect(p.read_bytes(), f"Jarvis mail {address.lower()}")
 
 
 # ---------------------------------------------------------------- accounts
@@ -126,9 +132,9 @@ class Account:
             return None
         if self.ms is not None:
             return None if self.ms.signed_in(SEND_SCOPES) else f"{self.label} isn't signed in for email yet " \
-                                                     "(run jarvis.exe --email-login)"
+                                                     f"(run {_cli()} --email-login)"
         return None if load_password(self.address) else f"no app password saved for {self.label} " \
-                                                         "(run jarvis.exe --email-login)"
+                                                         f"(run {_cli()} --email-login)"
 
     def send(self, to: list[str], subject: str, body: str, cc: list[str]) -> None:
         if self.ms is not None:
@@ -474,7 +480,7 @@ class Mailer:
                              "Gmail (offer to open it in the browser with open_gmail)" if len(pool) == 1 else
                              f"{a.label} isn't included: {_name()} can't read Gmail")
             elif not a.can_read():
-                notes.append(f"{a.label} isn't signed in for reading yet (run jarvis.exe --email-login)")
+                notes.append(f"{a.label} isn't signed in for reading yet (run {_cli()} --email-login)")
             else:
                 readers.append(a)
         return readers, notes

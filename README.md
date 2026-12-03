@@ -14,7 +14,7 @@ Ordinary internet *data* services are used where useful (Open-Meteo weather, Wik
 Microsoft Graph for calendar and mail), but no cloud AI unless you opt in to Claude. `llm.base_url` is checked
 at startup and Jarvis refuses to run against a public-internet AI endpoint.
 
-Windows only: several features (Phone Link texts, SyncBack, media keys, Edge profiles) are Windows features.
+Runs on Windows and, newer and less tested, on macOS (see [On a Mac](#on-a-mac)).
 
 ## Install
 
@@ -33,6 +33,35 @@ Windows only: several features (Phone Link texts, SyncBack, media keys, Edge pro
    **SETTINGS** tab, each setting with a note on what it does.
 
 Every integration (calendar, email, home devices, media servers) stays off until its section is filled in.
+
+### On a Mac
+
+Jarvis runs on a Mac with Apple Silicon (M1 or later) and macOS 14 or later. Install uv (`brew install uv`)
+and Ollama or LM Studio as above, then double-click **`Start-Jarvis.command`** in Finder (or run
+`./Start-Jarvis.command` in Terminal). The first run installs everything, as on Windows.
+
+macOS asks for permission the first time Jarvis needs it (System Settings > Privacy & Security):
+- **Microphone**, for the app Jarvis runs in (Terminal, if you started it there): listening.
+- **Files and Folders**: the FILESYSTEM map and file search in Documents, Desktop and Downloads.
+- **Accessibility**: the play/pause and track keys ("pause the music", "next song").
+- **Automation**: "what's playing?" and pausing in Music and Spotify.
+
+What's different from Windows:
+
+| | On a Mac |
+|---|---|
+| Saved passwords and sign-ins | In the macOS **Keychain** (Windows keeps them encrypted in `data/`). Sign in again on the Mac; Windows copies can't be read there. |
+| File search | Jarvis's own index, plus **Spotlight** for words inside documents. `~/Library` is left out of the index and the map. |
+| FILESYSTEM map | Starts at **This Mac** > Macintosh HD and any disks under `/Volumes`. |
+| HUD window | Edge's app window, or Chrome's when Edge isn't installed. Keep it in the Dock. |
+| Apps (`[apps]`) | The Windows programs in the example settings are matched to Mac apps (Notepad → TextEdit, File Explorer → Finder…). Add Mac apps by name, e.g. `safari = "Safari"`. |
+| "What's playing?" | Music and Spotify. Music in a browser isn't seen (macOS doesn't share it). |
+| Volume | Up, down and mute change the Mac's volume. Lowering other apps while Jarvis talks is Windows only for now. |
+| Zoom and Teams calls | Muted as on Windows (needs macOS 14.2 or later). |
+| Not on a Mac (yet) | The mini HUD window, Phone Link texts and SyncBack. |
+
+What differs between the two lives in `src/jarvis/platforms/` (`windows.py`, `mac.py`); everything else is
+shared. The tests run on both (`.github/workflows/tests.yml`).
 
 ### Ollama or LM Studio
 

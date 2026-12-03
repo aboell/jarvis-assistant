@@ -88,6 +88,12 @@ def _text_session(cfg, ctl: Controller, hub: Hub, server: WebServer, stop: threa
     watcher.stop()
 
 
+def _launcher() -> str:
+    from .. import platforms as osx
+
+    return osx.LAUNCHER if osx.WINDOWS else f"./{osx.LAUNCHER}"
+
+
 def _jarvis_already_running(port: int) -> bool:
     """Is a Jarvis HUD already answering on this port?"""
     import urllib.request
@@ -102,8 +108,11 @@ def _jarvis_already_running(port: int) -> bool:
 def run_web(cfg, voice: bool = True, wake: bool = True, overlay: bool = False,
             open_browser: bool = True, port: int = 8765) -> None:
     if _jarvis_already_running(port):
+        from .. import platforms as osx
+
+        where = "jarvis.exe in Task Manager" if osx.WINDOWS else "Python in Activity Monitor"
         console.print(f"[red]{_name()} is already running[/] (its HUD is at http://127.0.0.1:{port}/). Close that one "
-                      "first: its window, or jarvis.exe in Task Manager. Two copies would both listen and answer.")
+                      f"first: its window, or {where}. Two copies would both listen and answer.")
         raise SystemExit(1)
     hub = Hub()
     ctl = Controller(hub, voice_enabled=voice)
@@ -111,7 +120,7 @@ def run_web(cfg, voice: bool = True, wake: bool = True, overlay: bool = False,
     server.start()
     if not server.ready.is_set():
         console.print(f"[red]The HUD couldn't start on port {port}[/] (another program is using it?). "
-                      f"Start {_name()} with a different port, e.g. Start-Jarvis.cmd --web --port {port + 1}")
+                      f"Start {_name()} with a different port, e.g. {_launcher()} --web --port {port + 1}")
         raise SystemExit(1)
     url = f"{server.url}"
     console.print(f"[bold cyan]{_name()} HUD:[/] {url}  [dim](this PC only)[/]")
@@ -166,10 +175,13 @@ def run_web(cfg, voice: bool = True, wake: bool = True, overlay: bool = False,
 
     from ..voice import loop as vloop
 
-    try:   # the small always-on-top window shown whenever the HUD page isn't in front
-        from .minihud import start as start_mini
+    from .. import platforms as osx
 
-        start_mini(cfg, ctl, hub, url)
+    try:   # the small always-on-top window shown whenever the HUD page isn't in front
+        if osx.MINI_WINDOW:
+            from .minihud import start as start_mini
+
+            start_mini(cfg, ctl, hub, url)
     except Exception as e:
         log.warning("mini HUD not started: %s", e)
 

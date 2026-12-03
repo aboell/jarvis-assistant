@@ -14,6 +14,7 @@ import re
 import threading
 from datetime import datetime
 
+from .. import platforms as osx
 from ..config import PROJECT_ROOT
 from . import ToolRegistry, params
 
@@ -24,26 +25,11 @@ MAX_CLIP = 12000
 
 # ---------------------------------------------------------------- clipboard
 def read_clipboard() -> str:
-    import win32clipboard as cb
-
-    cb.OpenClipboard()
-    try:
-        if cb.IsClipboardFormatAvailable(cb.CF_UNICODETEXT):
-            return cb.GetClipboardData(cb.CF_UNICODETEXT) or ""
-        return ""
-    finally:
-        cb.CloseClipboard()
+    return osx.read_clipboard()
 
 
 def write_clipboard(text: str) -> None:
-    import win32clipboard as cb
-
-    cb.OpenClipboard()
-    try:
-        cb.EmptyClipboard()
-        cb.SetClipboardData(cb.CF_UNICODETEXT, text)
-    finally:
-        cb.CloseClipboard()
+    osx.write_clipboard(text)
 
 
 CLIP_RX = re.compile(r"\b(clipboard|what i (?:just )?copied|the (?:text|thing) i (?:just )?copied|copied text)\b|"
@@ -159,9 +145,9 @@ def register(reg: ToolRegistry, cfg) -> None:
             return "The to-do list is empty."
         return "To-do list:\n" + "\n".join(f"{i}. {x['text']}" for i, x in enumerate(items, 1))
 
-    if __import__("sys").platform == "win32":
+    if osx.CLIPBOARD:
         reg.add("clipboard",
-                "The Windows clipboard: action=read gets the text the user copied (for 'make this more "
+                "The clipboard: action=read gets the text the user copied (for 'make this more "
                 "professional', 'summarize what I copied', 'turn this into bullets'); action=write puts the "
                 "finished text back, ready to paste.",
                 params({"action": {"type": "string"}, "text": {"type": "string"}}), clipboard)

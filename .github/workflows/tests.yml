@@ -1,0 +1,28 @@
+name: tests
+
+# The test suite on Windows and macOS. Tests never reach real devices, accounts or the user's data
+# (see tests/conftest.py), so they run the same here as on a developer's computer.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: uv sync --locked
+      - name: Test
+        run: uv run pytest -q -p no:cacheprovider

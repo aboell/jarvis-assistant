@@ -292,8 +292,10 @@ class Ring:
         SNAP_DIR.mkdir(parents=True, exist_ok=True)
         path = SNAP_DIR / f"{re.sub(r'[^a-z0-9]+', '-', dev.name.lower()).strip('-')}.jpg"
         path.write_bytes(img)
-        if self.reg is not None and not getattr(self.reg, "remote", False) and os.name == "nt":
-            os.startfile(str(path))            # noqa: S606 - our own snapshot file
+        if self.reg is not None and not getattr(self.reg, "remote", False):
+            from .. import platforms as osx
+
+            osx.open_path(str(path))           # our own snapshot file
             return f"snapshot opened on the screen{note}. You cannot see the picture: don't describe what is in it."
         return f"snapshot saved to {path}{note}"
 

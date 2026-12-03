@@ -1103,7 +1103,7 @@
         break;
       case "say": if (followVoice()) sayCaption(ev.text, ev.seconds); break;
       case "level": S.mic = ev.mic; S.spk = ev.spk; $("mic-meter").style.width = `${Math.min(100, ev.mic * 900)}%`; break;
-      case "settings": settings = ev; renderSettings(); break;
+      case "settings": settings = ev; J.launcher = ev.launcher || J.launcher; renderSettings(); break;
       case "user":
         addMsg("user", ev.text, ev);
         if (!ev.replay) { setCaption(`“${ev.text}”`); }

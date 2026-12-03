@@ -405,9 +405,16 @@ class Link:
             dest = self.fetch_file(path)
         except Exception as e:  # noqa: BLE001
             return f"NOT DONE: {e}"
+        from . import platforms as osx
+        from .platforms.common import is_runnable
+
         try:
-            os.startfile(str(dest))       # noqa: S606 - Windows: its usual program
-        except (AttributeError, OSError) as e:
+            if is_runnable(str(dest)):     # a program or script is shown, never run
+                osx.reveal(str(dest))
+                return f"Copied {dest.name} here (from {self.name}); it's a program or script, so I've shown it " \
+                       f"in {osx.FILE_MANAGER} instead of running it."
+            osx.open_path(str(dest))       # its usual program
+        except Exception as e:  # noqa: BLE001
             return f"Copied it here ({dest}) but couldn't open it: {e}"
         return f"Opened {dest.name} here (copied from {self.name})."
 

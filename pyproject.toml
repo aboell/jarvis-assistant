@@ -23,7 +23,8 @@ dependencies = [
     "pillow>=13.0.0",
     "piper-tts>=1.8.0",
     "psutil>=7.2.2",
-    "pycaw>=20260927",
+    "pycaw>=20260927; sys_platform == 'win32'",
+    "pywin32>=306; sys_platform == 'win32'",
     "soundcard>=0.4.6",
     "dateparser>=1.2",
     "pychromecast>=14.1",
@@ -42,10 +43,14 @@ dependencies = [
     "trafilatura>=2.0",
     "tzdata>=2026.6",
     "uvicorn>=0.54.0",
-    "winrt-runtime>=2.3",
-    "winrt-windows-foundation>=2.3",
-    "winrt-windows-foundation-collections>=2.3",
-    "winrt-windows-media-control>=2.3",
+    "winrt-runtime>=2.3; sys_platform == 'win32'",
+    "winrt-windows-foundation>=2.3; sys_platform == 'win32'",
+    "winrt-windows-foundation-collections>=2.3; sys_platform == 'win32'",
+    "winrt-windows-media-control>=2.3; sys_platform == 'win32'",
+    # macOS: the Keychain for saved passwords, and the keyboard media keys
+    "keyring>=25.0; sys_platform == 'darwin'",
+    "pyobjc-framework-Cocoa>=10.0; sys_platform == 'darwin'",
+    "pyobjc-framework-Quartz>=10.0; sys_platform == 'darwin'",
     "ytmusicapi>=1.10",
 ]
 
@@ -57,8 +62,8 @@ requires = ["uv_build>=0.13.9,<0.14.0"]
 build-backend = "uv_build"
 
 [tool.uv]
-# Windows-only app (media keys, os.startfile, DPAPI); only resolve for Windows.
-environments = ["sys_platform == 'win32'"]
+# Windows and macOS (what differs between them is in src/jarvis/platforms/).
+environments = ["sys_platform == 'win32'", "sys_platform == 'darwin'"]
 
 [dependency-groups]
 dev = [
