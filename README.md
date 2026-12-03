@@ -471,6 +471,18 @@ minutes without a position, or on "stop watching traffic". `trip_status` answers
 * `navigate_to`: "take me to the second one" / "navigate to Eppley": the `/v1/ask`
   reply carries `"navigate": {"name", "address", "lat", "lon"}` and the phone starts
   turn-by-turn navigation. Car app only.
+* `show_radar`: "show me the radar", "is it raining around me", "zoom out", "radar for
+  Springfield". The NEXRAD composite (Iowa Environmental Mesonet, free, US only, new every
+  5 minutes) over the dark map, centred on the car, with one spoken sentence on what's
+  nearby ("Light rain to the northwest, about 12 miles away."). Its map has
+  `"kind": "radar"` and `"refresh_s": 300`: the car app fetches
+  `GET /v1/radar/<id>.png?w=&h=&theme=dark&lat=&lon=&heading=` again that often and gets
+  the latest radar (JPEG), re-centred on the car, with the car arrow, the watched trip's
+  route and the radar's own time. Radar tiles are cached 4 minutes on the PC.
+* `rain_on_route`: "will I hit rain?", "weather ahead": what the radar shows now along the
+  rest of the watched trip, every 2 miles, with the route's ETAs ("Heavy rain from
+  Shelbyville to Riverton, starting about 35 minutes ahead."). A watched trip also gets one
+  heartbeat alert (`"kind": "weather"`) per stretch of heavy rain 10-30 minutes ahead.
 
 Maps also appear in the HUD log. The `/v1/ask` reply adds `"map": {"id", "url",
 "caption"}` (fetch `url` with the same Bearer key) and, after `find_nearby`,

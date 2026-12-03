@@ -27,6 +27,13 @@ Endpoints (JSON):
                  confirm  {"question", "expires_in", "yes", "no"}: the reply is a read-back waiting for a
                           yes/no (email, download, calendar); send "yes" or "no" as the next /v1/ask
   GET  /v1/map/<id>.png?w=640&h=400&theme=dark|light  -> image/png (map + live traffic + markers)
+  GET  /v1/radar/<id>.png?w=&h=&theme=dark|light[&lat=&lon=&heading=]
+                                      -> image/jpeg: weather radar (tools/radar.py), redrawn on every request
+                                         (the same URL is always the latest radar). The reply's "map" for it has
+                                         "kind": "radar" and "refresh_s" (fetch it again that often); lat/lon
+                                         (the car now) re-centre a radar around the car and place the car arrow
+                                         (pointing along heading). Base map with "Radar unavailable" when the
+                                         radar feed is down; 404 once the id has gone unused for 3 hours.
   POST /v1/speak {"text"}             -> audio/wav (Jarvis's voice)
   Each WAV starts with `lead_in_ms` of silence (default 600, [remote] lead_in_ms, or per request in the
   JSON body) so the phone's audio path is open before the first word; plus 200 ms at the end.
@@ -82,6 +89,7 @@ import io
 import ipaddress
 import json
 import logging
+import math
 from ..browser import capturing
 import secrets
 import threading
@@ -189,6 +197,7 @@ class RemoteServer:
             web.post("/api/mobile/home/control", self.home_control),
             web.get("/api/mobile/home/camera", self.home_camera),
             web.get("/v1/map/{id}.png", self.map_png),
+            web.get("/v1/radar/{id}.png", self.radar_png),
             web.get("/api/mobile/map/{id}.png", self.map_png),
             web.post("/api/mobile/transcribe", self.transcribe),
             web.post("/api/mobile/stt", self.transcribe),
@@ -347,7 +356,10 @@ class RemoteServer:
         # what the tools produced for the phone's screen this turn
         if tools.turn_map:
             m = tools.turn_map
-            out["map"] = {"id": m["id"], "url": f"/v1/map/{m['id']}.png", "caption": m["caption"]}
+            out["map"] = {"id": m["id"], "url": m.get("url") or f"/v1/map/{m['id']}.png", "caption": m["caption"]}
+            for k in ("kind", "refresh_s"):              # a radar: the app keeps it fresh
+                if m.get(k):
+                    out["map"][k] = m[k]
         if tools.turn_places:
             out["places"] = tools.turn_places
         if tools.turn_picture:
@@ -719,6 +731,39 @@ class RemoteServer:
         if png is None:
             return web.json_response({"error": "no such map (they're kept for the last 30)"}, status=404)
         return web.Response(body=png, content_type="image/png", headers={"Cache-Control": "private, max-age=600"})
+
+    async def radar_png(self, request):
+        """A radar view show_radar made, drawn now (tools/radar.py). The car's position isn't logged."""
+        from ..tools.radar import RADARS
+
+        def num(k, d):
+            try:
+                return int(request.query.get(k, d))
+            except ValueError:
+                return d
+
+        def deg(k, lim):
+            try:
+                v = float(request.query[k])
+            except (KeyError, ValueError):
+                return None
+            return v if math.isfinite(v) and -lim <= v <= lim else None
+
+        lat, lon = deg("lat", 90), deg("lon", 180)
+        if lat is None or lon is None:
+            lat = lon = None
+        heading = deg("heading", 360)
+        dark = request.query.get("theme", "dark").lower() != "light"
+        try:
+            img = await asyncio.get_running_loop().run_in_executor(
+                None, lambda: RADARS.image(request.match_info["id"], num("w", 640), num("h", 400), dark, lat, lon,
+                                           heading))
+        except Exception as e:
+            log.exception("radar render failed")
+            return web.json_response({"error": str(e)[:200]}, status=503)
+        if img is None:
+            return web.json_response({"error": "no such radar (expired): ask for the radar again"}, status=404)
+        return web.Response(body=img, content_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
     async def speak(self, request):
         try:

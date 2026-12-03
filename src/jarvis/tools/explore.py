@@ -289,6 +289,10 @@ class MapStore:
         return spec
 
     def png(self, mid: str, width: int = 640, height: int = 400, dark: bool = True) -> bytes | None:
+        if mid.startswith("radar-"):          # tools/radar.py: drawn fresh each time
+            from .radar import RADARS
+
+            return RADARS.image(mid, width, height, dark, fmt="PNG")
         width, height = max(200, min(1280, width)), max(150, min(1280, height))
         key = (mid, width, height, dark)
         with self._lock:
@@ -717,10 +721,13 @@ def register(reg: ToolRegistry, eta: Eta, trips: TripMonitor | None) -> Explorer
             ex.compare_travel_times)
     reg.add("show_map",
             "Show a map with live traffic on the HUD and the car screen: around the user (empty place), a "
-            "place or address, or 'route' for the trip being watched.",
+            "place or address, or 'route' for the trip being watched. Not for weather: use show_radar.",
             params({"place": {"type": "string"}, "traffic": {"type": "boolean"}}), ex.show_map)
     reg.add("navigate_to",
             "Start turn-by-turn navigation on the phone (car app only): an address, a place, a saved place, or "
             "one of the find_nearby results ('take me to the second one', 'navigate there').",
             params({"destination": {"type": "string"}}, ["destination"]), ex.navigate_to)
+    from . import radar
+
+    radar.register(reg, eta, trips, tt, MAPS)
     return ex

@@ -643,6 +643,7 @@ class TripMonitor:
         self.trip: dict | None = None
         self.position: dict | None = None          # the phone's latest fix (any request)
         self.alerts: list[dict] = []               # not yet delivered to the phone
+        self.weather = None     # fn(trip, pos) -> [alert text]: heavy rain ahead (tools/radar.py), kind "weather"
         self._lock = threading.RLock()
         self._thread: threading.Thread | None = None
         self._n = 0
@@ -690,7 +691,7 @@ class TripMonitor:
         a = {"id": f"trip-{int(self.clock())}-{self._n}", "text": text, "kind": kind, "at": self.clock()}
         with self._lock:
             self.alerts = (self.alerts + [a])[-5:]
-        log.warning("traffic alert: %s", text)
+        log.warning("%s alert: %s", "weather" if kind == "weather" else "traffic", text)
         if self.on_alert:
             try:
                 self.on_alert(text)
@@ -825,6 +826,12 @@ class TripMonitor:
             return
         if pos is None or self.arrived(pos) or now - t["last_check"] < self.check_every:
             return
+        if self.weather is not None:
+            try:
+                for text in self.weather(t, pos):
+                    self._alert(text, "weather")
+            except Exception:
+                log.exception("weather check on the trip failed")
         try:
             r = self.eta.router.route((pos["lat"], pos["lon"]), (t["lat"], t["lon"]), detail=True)
         except Exception as e:
