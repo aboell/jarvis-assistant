@@ -413,6 +413,13 @@ key = ""                       # 32+ random characters, a password the other dev
 [remote.route]
 tomtom_key = ""
 
+# Where to look for a place asked for without a town or state ("navigate to the Main Street Diner",
+# "take me to 123 Oak St"): a match in default_city is used when it's within about 50 miles of you, so a chain
+# store on a road trip is still the nearest one. A place said with its town ("... in Springfield") isn't
+# changed.
+default_city = ""
+default_state = ""        # a name or two letters ("IL"); empty = the state of the home address
+
 # Watching a drive ("I'm heading to the airport, let me know about traffic"; needs the TomTom key):
 alert_minutes = 5        # speak up when the arrival time moves this much
 incident_minutes = 3     # ...or a new slowdown ahead costs this much (closures always)

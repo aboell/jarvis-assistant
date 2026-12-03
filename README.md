@@ -440,7 +440,9 @@ they're driving, and `get_eta` ("how long until I'm home?") routes from there; a
 follow-up without a fix reuses the last one for 15 minutes. Routing uses TomTom with
 live traffic when `[remote.route] tomtom_key` is set, otherwise OSRM/OpenStreetMap (no
 traffic). Saved places (`home`, `work`, ...) go in `[remote.places]`. At the desk, trips
-start from home.
+start from home. A place is only used when its name matches what was asked (otherwise Jarvis says it
+couldn't find it, rather than picking something else); one asked for without a town or state is looked for
+in `[remote.route] default_city` and `default_state` (SETTINGS), when that's within about 50 miles.
 
 **Traffic on a trip** (needs the TomTom key). "I'm heading to the airport, let me
 know about traffic" starts `watch_trip`: every 2 minutes Jarvis re-routes from the

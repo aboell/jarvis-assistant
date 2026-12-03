@@ -34,6 +34,135 @@ USER_AGENT = "JarvisLocalAssistant/0.1 (personal desktop assistant)"
 POSITION_MAX_AGE = 15 * 60          # a car fix older than this isn't "where the user is now"
 LATLON_RX = re.compile(r"^\s*(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)\s*$")
 
+# ---------------------------------------------------------------- does a map result match what was asked?
+# A map search always answers with something: "the Corner Cup in Riverton Illinois", which it doesn't know,
+# came back as a gym in another town. A result is only used when its name (or street, or kind of place)
+# matches the words that were asked for.
+STATES = {
+    "AL": "alabama", "AK": "alaska", "AZ": "arizona", "AR": "arkansas", "CA": "california", "CO": "colorado",
+    "CT": "connecticut", "DE": "delaware", "FL": "florida", "GA": "georgia", "HI": "hawaii", "ID": "idaho",
+    "IL": "illinois", "IN": "indiana", "IA": "iowa", "KS": "kansas", "KY": "kentucky", "LA": "louisiana",
+    "ME": "maine", "MD": "maryland", "MA": "massachusetts", "MI": "michigan", "MN": "minnesota",
+    "MS": "mississippi", "MO": "missouri", "MT": "montana", "NE": "nebraska", "NV": "nevada",
+    "NH": "new hampshire", "NJ": "new jersey", "NM": "new mexico", "NY": "new york", "NC": "north carolina",
+    "ND": "north dakota", "OH": "ohio", "OK": "oklahoma", "OR": "oregon", "PA": "pennsylvania",
+    "RI": "rhode island", "SC": "south carolina", "SD": "south dakota", "TN": "tennessee", "TX": "texas",
+    "UT": "utah", "VT": "vermont", "VA": "virginia", "WA": "washington", "WV": "west virginia",
+    "WI": "wisconsin", "WY": "wyoming", "DC": "district of columbia",
+}
+# a state at the end of what was said: ", Illinois" / " IL" / " IL 62701". Names in any case; two-letter codes
+# only in capitals, so "near me" or "drop in" isn't Maine or Indiana.
+_STATE_END = re.compile(r"(?:,\s*|\s+)((?i:" + "|".join(sorted(STATES.values(), key=len, reverse=True)) + r")|"
+                        + "|".join(STATES) + r")(?=\s*(?:\d{5}(?:-\d{4})?)?\s*$)")
+_FILLER = {"the", "a", "an", "of", "at", "to", "in", "near", "on", "and", "please", "now", "my", "our",
+           "apt", "apartment", "unit", "suite", "ste", "usa", "us"}
+_ABBREV = {"st": "street", "ave": "avenue", "av": "avenue", "rd": "road", "dr": "drive", "blvd": "boulevard",
+           "ln": "lane", "ct": "court", "hwy": "highway", "pkwy": "parkway", "pl": "place", "cir": "circle",
+           "n": "north", "s": "south", "e": "east", "w": "west", "mt": "mount", "ft": "fort"}
+_SAME = {"gas": "petrol", "fuel": "petrol", "coffee": "cafe", "store": "shop"}
+
+
+def state_of(text: str) -> str:
+    """'102 Main St, Springfield, NE 68031' -> 'NE'; '' when no state is named at the end."""
+    m = _STATE_END.search(text or "")
+    if not m:
+        return ""
+    s = m.group(1).lower()
+    return s.upper() if len(s) == 2 else next(k for k, v in STATES.items() if v == s)
+
+
+def state_code(text: str) -> str:
+    """'Nebraska' / 'ne' / 'NE' -> 'NE'; '' for anything else."""
+    t = (text or "").strip()
+    if t.upper() in STATES:
+        return t.upper()
+    return next((k for k, v in STATES.items() if v == t.lower()), "")
+
+
+def names_where(query: str) -> bool:
+    """Does the request say where ('... in Riverton', 'Main St, Springfield', '..., IL')? If not, the default town
+    and state apply."""
+    q = query or ""
+    return bool(state_of(q) or "," in q or re.search(r"\s(?:in|near|at)\s+\S", q, re.I))
+
+
+def in_town(res: dict, town: str) -> bool:
+    a = res.get("address") or {}
+    have = set(_words(" ".join(a.get(k) or "" for k in ("municipality", "municipalitySubdivision", "freeformAddress"))))
+    want = _words(town)
+    return bool(want) and all(w in have for w in want)
+
+
+def _words(text: str) -> list[str]:
+    out = []
+    text = re.sub(r"\b(\d{5})-\d{4}\b", r"\1", text or "")          # ZIP+4 -> ZIP (a house number stays)
+    for w in re.findall(r"[a-z0-9]+", (text or "").lower().replace("'", "").replace("\u2019", "")):
+        w = _ABBREV.get(w, w)
+        w = _SAME.get(w, w)
+        if w not in _FILLER:
+            out.append(w[:-1] if len(w) > 4 and w.endswith("s") and not w.endswith("ss") else w)
+    return out
+
+
+def _hit(want: list[str], have: set[str]) -> float:
+    """Share of the asked-for words found in the result (a word also counts as found inside a longer one); 0 unless
+    enough are: every word of a one- or two-word name, two of three, three of four... ("Corner Cup" isn't
+    Corner Grove Lane)."""
+    if not want:
+        return 0.0
+    found = sum(1 for w in want if w in have or (len(w) >= 4 and any(w in h for h in have)))
+    return found / len(want) if found >= len(want) - len(want) // 3 else 0.0
+
+
+def match_score(query: str, res: dict) -> float:
+    """0 (not what was asked) .. 1 for a TomTom search result. 'X in Town' needs the name to match X and the
+    address to match Town; otherwise most of the words asked for must be in the name, address or kind of place."""
+    addr, poi = res.get("address") or {}, res.get("poi") or {}
+    name = poi.get("name") or ""
+    kinds = " ".join(poi.get("categories") or []) + " " + " ".join(
+        n.get("name", "") for c in poi.get("classifications") or [] for n in c.get("names") or [])
+    street = " ".join(x for x in (addr.get("streetNumber"), addr.get("streetName")) if x)
+    where = " ".join(x for x in (addr.get("municipality"), addr.get("municipalitySubdivision"),
+                                 addr.get("countrySecondarySubdivision"), addr.get("postalCode")) if x)
+    if res.get("type") == "Geography":
+        name = name or addr.get("freeformAddress", "").split(",")[0]
+    q = _STATE_END.sub("", query or "").strip(" ,")
+    have_all = set(_words(" ".join((name, kinds, street, where, addr.get("freeformAddress", "")))))
+    num = re.match(r"\s*(\d+)\s+(?:(?:n|s|e|w|north|south|east|west)\.?\s+)?([a-z0-9]+)", q, re.I)
+    if num and num.group(1) not in have_all | set(_words(street)):
+        num = None                           # not an address after all ("7 Brew", "66 Diner")
+    if num and _words(num.group(2)) and _words(num.group(2))[0] not in set(_words(street + " " + name)):
+        return 0.0                           # 1502 Oak Ave isn't 1502 Elm Ave
+    whole = _hit(_words(q), have_all)
+    parts = re.split(r"\s+(?:in|near|at)\s+", q, maxsplit=1, flags=re.I)
+    if len(parts) == 2 and _words(parts[0]) and _words(parts[1]):
+        what, town = _words(parts[0]), _words(parts[1])
+        if _hit(town, set(_words(where + " " + addr.get("freeformAddress", "")))) >= 0.5:
+            split = _hit(what, set(_words(" ".join((name, kinds, street)))))
+            return max(split, whole if whole >= 0.75 else 0.0)
+        return whole if whole >= 0.75 else 0.0
+    return whole
+
+
+def in_state(res: dict, state: str) -> bool:
+    a = res.get("address") or {}
+    have = {(a.get(k) or "").upper() for k in ("countrySubdivision", "countrySubdivisionCode", "countrySubdivisionName")}
+    return state.upper() in have or STATES.get(state.upper(), "~").upper() in have
+
+
+def best_match(query: str, results: list[dict], home_state: str = "") -> dict | None:
+    """The first result (the search's own order: relevance, then nearness) that matches what was asked: in the
+    state that was named, or, with no state named, in the home state when one there matches."""
+    ok = [r for r in results if match_score(query, r) >= 0.5]
+    named = state_of(query)
+    if named:
+        return next((r for r in ok if in_state(r, named)), None)
+    if home_state:
+        home = next((r for r in ok if in_state(r, home_state)), None)
+        if home:
+            return home
+    return ok[0] if ok else None
+
 
 # ---------------------------------------------------------------- the phone's position
 def parse_location(raw) -> dict | None:
@@ -94,8 +223,12 @@ def position_note(pos: dict | None, in_car: bool, imperial: bool = True, place: 
 
 # ---------------------------------------------------------------- routing services
 class Router:
-    def __init__(self, tomtom_key: str = "", http: httpx.Client | None = None):
+    def __init__(self, tomtom_key: str = "", http: httpx.Client | None = None, home_state: str = "",
+                 default_city: str = ""):
         self.tomtom_key = tomtom_key.strip()
+        self.home_state = home_state            # "NE": a place asked for without a state is looked for there first
+        self.default_city = default_city.strip()   # ...and one asked for without a town, in this town
+        self._town_at: tuple[float, float] | None = None   # where default_city is (looked up once)
         self.http = http or httpx.Client(timeout=8, headers={"User-Agent": USER_AGENT})
 
     @property
@@ -103,20 +236,20 @@ class Router:
         return bool(self.tomtom_key)
 
     def geocode(self, query: str, near: tuple[float, float] | None = None) -> dict | None:
-        """'1600 Pennsylvania Ave, Washington DC' -> {lat, lon, name}; biased toward `near`."""
+        """'1600 Pennsylvania Ave, Washington DC' -> {lat, lon, name}; biased toward `near`. None when nothing
+        found matches what was asked (see best_match), rather than the search's nearest guess."""
         m = LATLON_RX.match(query)
         if m:
             return {"lat": float(m.group(1)), "lon": float(m.group(2)), "name": query.strip()}
         if self.tomtom_key:
-            p = {"key": self.tomtom_key, "limit": 1, "countrySet": "US"}
-            if near:
-                p.update(lat=near[0], lon=near[1])
-            r = self.http.get(f"https://api.tomtom.com/search/2/search/{quote(query, safe='')}.json", params=p)
-            r.raise_for_status()
-            res = r.json().get("results") or []
-            if not res:
+            res = self._search(query, near)
+            best = best_match(query, res, self.home_state)
+            if not names_where(query) and (self.default_city or self.home_state):
+                best = self._default_area(query, near, res) or best
+            if best is None:
+                log.warning("map search: nothing matching %d words asked for", len(_words(query)))
                 return None
-            pos, addr, poi = res[0]["position"], res[0].get("address", {}), res[0].get("poi", {})
+            pos, addr, poi = best["position"], best.get("address", {}), best.get("poi", {})
             name = poi.get("name") or addr.get("freeformAddress") or query
             if poi.get("name") and addr.get("municipality"):
                 name += f", {addr['municipality']}"
@@ -132,6 +265,46 @@ class Router:
             return None
         return {"lat": float(res[0]["lat"]), "lon": float(res[0]["lon"]),
                 "name": res[0].get("name") or res[0].get("display_name", query).split(",")[0]}
+
+    def _search(self, query: str, near: tuple[float, float] | None) -> list[dict]:
+        p = {"key": self.tomtom_key, "limit": 10, "countrySet": "US"}
+        if near:
+            p.update(lat=near[0], lon=near[1])
+        r = self.http.get(f"https://api.tomtom.com/search/2/search/{quote(query, safe='')}.json", params=p)
+        r.raise_for_status()
+        return r.json().get("results") or []
+
+    def _default_area(self, query: str, near, first: list[dict]) -> dict | None:
+        """A place asked for with no town or state ("navigate to the Corner Cup", "123 Main St"): a match in the
+        default town (else the default state), searched for there if the first search, made near the user, had
+        none. Used only within FAR_M of the user, so "the nearest Walmart" on a road trip stays the nearest."""
+        town, state = self.default_city, self.home_state
+        ok = [r for r in first if match_score(query, r) >= 0.5]
+        pick = next((r for r in ok if in_town(r, town)), None) if town else None
+        if pick is None and (town or not (state and any(in_state(r, state) for r in ok))):
+            where = ", ".join(x for x in (town, state) if x)
+            # searched from the default town itself: from the user, the search only finds what's near them
+            centre = self._town_centre() if town else None
+            more = [r for r in self._search(f"{query}, {where}", centre or near) if match_score(query, r) >= 0.5]
+            pick = next((r for r in more if (in_town(r, town) if town else in_state(r, state))), None)
+        if pick is None and state:
+            pick = next((r for r in ok if in_state(r, state)), None)
+        if pick is not None and near is not None:
+            p = pick.get("position") or {}
+            far = _meters({"latitude": near[0], "longitude": near[1]},
+                          {"latitude": p.get("lat", near[0]), "longitude": p.get("lon", near[1])})
+            if far > FAR_M:
+                return None
+        return pick
+
+    def _town_centre(self) -> tuple[float, float] | None:
+        if self._town_at is None and self.default_city:
+            where = ", ".join(x for x in (self.default_city, self.home_state) if x)
+            hit = next((r for r in self._search(where, None) if r.get("type") == "Geography"
+                        and in_town(r, self.default_city)
+                        and (not self.home_state or in_state(r, self.home_state))), None)
+            self._town_at = (hit["position"]["lat"], hit["position"]["lon"]) if hit else (0.0, 0.0)
+        return self._town_at if self._town_at and self._town_at != (0.0, 0.0) else None
 
     def reverse(self, lat: float, lon: float) -> str:
         """Coordinates -> '123 Main St, Springfield, IL' (or the nearest road / town)."""
@@ -303,6 +476,8 @@ class Eta:
                  saved_path=None):
         self.reg, self.router, self.imperial = reg, router, imperial
         self.places = {k.strip().lower(): v for k, v in places.items() if str(v).strip()}
+        if not getattr(router, "home_state", "x"):     # places asked for without a state: the home state first
+            router.home_state = state_of(self.places.get("home", ""))
         # spots saved from the phone's GPS ("save this as home"): exact, and they win over config addresses
         self.saved_path = saved_path
         self.saved: dict[str, dict] = {}
@@ -555,7 +730,8 @@ class TripMonitor:
             else:
                 d = self.eta.router.geocode(self.eta._place(destination), near=(pos["lat"], pos["lon"]))
                 if not d:
-                    raise TripError(f"Couldn't find {destination.strip()} on the map.", "not_found")
+                    raise TripError(f"Couldn't find {destination.strip()} on the map. Try its street address.",
+                                    "not_found")
                 name = destination.strip() if self.eta._place(destination) != destination else d["name"]
             r = self.eta.router.route((pos["lat"], pos["lon"]), (d["lat"], d["lon"]), detail=True)
         except TripError:
@@ -713,7 +889,8 @@ def register(reg: ToolRegistry, cfg) -> None:
         return
     if "home" not in {k.lower() for k in places} and cfg.assistant.home_location:
         places["home"] = cfg.assistant.home_location
-    router = Router(str(raw.get("tomtom_key", "")))
+    router = Router(str(raw.get("tomtom_key", "")), home_state=state_code(str(raw.get("default_state", ""))),
+                    default_city=str(raw.get("default_city", "")))
     eta = Eta(reg, router, places, imperial=cfg.assistant.units != "metric", saved_path=SAVED_PLACES)
     saved = ", ".join(sorted(eta.places)) or "none"
     trips = TripMonitor(eta, check_every=float(raw.get("check_seconds", 120)),

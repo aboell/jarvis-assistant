@@ -609,7 +609,7 @@ def test_trip_endpoint():
     assert router.geocoded[-1] == "Peoria"
 
     st, out = call(port, "/v1/trip", {"destination": "Nowhere", "location": loc})
-    assert st == 422 and out == {"ok": False, "error": "Couldn't find Nowhere on the map."}
+    assert st == 422 and out == {"ok": False, "error": "Couldn't find Nowhere on the map. Try its street address."}
     assert call(port, "/v1/trip", {"location": loc})[0] == 400                 # no destination
 
     mon.position = None

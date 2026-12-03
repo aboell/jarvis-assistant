@@ -633,7 +633,8 @@ class Explorer:
                 pos = self.eta.current()
                 g = self.eta.router.geocode(self.eta._place(dest), near=(pos["lat"], pos["lon"]) if pos else None)
                 if not g:
-                    return f"Couldn't find {dest!r} on the map. Ask for a fuller address."
+                    return (f"NOT FOUND: the map has nothing matching {dest!r} (don't guess another place). Say so "
+                            "and ask for its street address or the town it's in.")
                 pick = {"name": dest if self.eta._place(dest) != dest else g["name"],
                         "address": "", "lat": g["lat"], "lon": g["lon"]}
                 if not pick["address"]:
@@ -658,7 +659,7 @@ class Explorer:
         if far:
             ended += f" That's far: say where it is{far}, in case the map search picked the wrong place."
         return (f"Navigation to {pick['name']} is starting on the phone.{ended} Confirm in a few words "
-                "(e.g. 'Taking you to the Shell.'). Then you may ASK whether to watch traffic on the way; only call watch_trip if they say yes, and never say it's set up before that.")
+                f"naming that place (e.g. 'Taking you to {pick['name'].split(',')[0]}.'). Then you may ASK whether to watch traffic on the way; only call watch_trip if they say yes, and never say it's set up before that.")
 
     def _pick(self, dest: str) -> dict | None:
         """'the second one' / '2' / 'the Shell' -> one of the last find_nearby results."""

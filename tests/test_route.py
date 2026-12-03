@@ -87,8 +87,10 @@ def test_router_tomtom_and_osrm():
     def handler(req: httpx.Request):
         seen.append(req.url)
         if "tomtom.com/search" in str(req.url):
-            return httpx.Response(200, json={"results": [{"position": {"lat": 39.3, "lon": -88.9},
-                                                          "address": {"freeformAddress": "Eppley Airfield, Springfield"}}]})
+            return httpx.Response(200, json={"results": [{"type": "POI", "position": {"lat": 39.3, "lon": -88.9},
+                                                          "poi": {"name": "Eppley Airfield", "categories": ["airport"]},
+                                                          "address": {"municipality": "Springfield",
+                                                                      "freeformAddress": "1 Airport Rd, Springfield"}}]})
         if "tomtom.com/routing" in str(req.url):
             return httpx.Response(200, json={"routes": [{"summary": {"travelTimeInSeconds": 1500,
                                                                      "lengthInMeters": 40000, "trafficDelayInSeconds": 60}}]})
@@ -363,3 +365,111 @@ def test_watch_trip_replies():
     assert mon.watch_trip("Eppley").startswith("NO POSITION: there's no fresh GPS fix from the phone")
     router.traffic = False
     assert mon.watch_trip("Eppley").startswith("NOT AVAILABLE: watching traffic needs a TomTom key")
+
+
+# ---------------------------------------------------------------- map results must match what was asked
+def _poi(name, town, state="IL", cats=("restaurant",), kind="POI"):
+    return {"type": kind, "position": {"lat": 39.8, "lon": -89.6}, "poi": {"name": name, "categories": list(cats)},
+            "address": {"municipality": town, "countrySubdivision": state,
+                        "freeformAddress": f"1 Main Street, {town}, {state}"}}
+
+
+def test_best_match_refuses_a_place_that_isnt_what_was_asked():
+    # an unknown cafe: the search's nearest guesses (a gym elsewhere, a drive-in in the right town, a street with
+    # one word the same) are all refused
+    guesses = [_poi("Fit in the City", "Shelbyville", cats=("fitness club",)),
+               _poi("Starlite Drive-in Theater", "Riverton", cats=("cinema",)),
+               {"type": "Street", "position": {"lat": 39.8, "lon": -89.6},
+                "address": {"streetName": "Corner Grove Lane", "municipality": "Springfield", "countrySubdivision": "IL",
+                            "freeformAddress": "Corner Grove Lane, Springfield, IL"}}]
+    assert route.best_match("the Corner Cup in Riverton Illinois", guesses) is None
+    assert route.best_match("Corner Cup", guesses) is None
+    # the real thing is taken, wherever the search ranked it
+    real = _poi("The Corner Cup", "Riverton", cats=("cafe",))
+    assert route.best_match("the Corner Cup in Riverton Illinois", guesses + [real]) is real
+    assert route.best_match("corner cup", [real]) is real
+
+
+def test_best_match_names_kinds_addresses_and_states():
+    caseys = _poi("Casey's General Store", "Springfield", cats=("petrol station",))
+    assert route.best_match("Caseys", [caseys]) is caseys
+    assert route.best_match("gas station", [caseys]) is caseys                 # the kind of place counts
+    addr = {"type": "Point Address", "position": {"lat": 39.8, "lon": -89.6},
+            "address": {"streetNumber": "1502", "streetName": "Elm Avenue", "municipality": "Springfield",
+                        "countrySubdivision": "IL", "postalCode": "62700",
+                        "freeformAddress": "1502 Elm Avenue, Springfield, IL 62700"}}
+    assert route.best_match("1502 Elm Ave. Apt #13 Springfield, IL 62700-1234", [addr]) is addr
+    assert route.best_match("1502 Oak Ave Springfield", [addr]) is None
+    # a state that was named is required; with none named, the home state's match comes first
+    there, here = _poi("Dairy Queen", "Capital City", "WI"), _poi("Dairy Queen", "Springfield", "IL")
+    assert route.best_match("Dairy Queen", [there, here], home_state="IL") is here
+    assert route.best_match("Dairy Queen", [there, here]) is there
+    assert route.best_match("Dairy Queen, Wisconsin", [here, there], home_state="IL") is there
+    assert route.best_match("Dairy Queen in Capital City", [here, there]) is there
+    town = {"type": "Geography", "position": {"lat": 39.8, "lon": -89.6},
+            "address": {"municipality": "Riverton", "countrySubdivision": "IL", "freeformAddress": "Riverton, IL"}}
+    assert route.best_match("Riverton, Illinois", [town]) is town
+
+
+def test_state_of():
+    assert route.state_of("102 Main St, Springfield, IL 62700") == "IL"
+    assert route.state_of("Springfield, Illinois") == "IL"
+    assert route.state_of("coffee near me") == "" and route.state_of("somewhere to drop in") == ""
+
+
+def test_geocode_says_not_found_rather_than_guessing():
+    def handler(req):
+        return httpx.Response(200, json={"results": [_poi("Fit in the City", "Shelbyville", cats=("fitness club",))]})
+
+    tt = route.Router("KEY", http=httpx.Client(transport=httpx.MockTransport(handler)))
+    assert tt.geocode("the Corner Cup in Riverton Illinois", near=(39.8, -89.6)) is None
+
+
+def test_default_city_and_state_pinpoint_a_place_said_without_them():
+    from urllib.parse import unquote
+
+    asked, town_at = [], {"lat": 40.05, "lon": -89.6}      # the default town, ~28 km from the user
+
+    def handler(req):
+        q = unquote(req.url.path.rsplit("/", 1)[-1]).removesuffix(".json")
+        asked.append(q)
+
+        def diner(town, at):
+            return {"type": "POI", "position": at, "poi": {"name": "Main Street Diner", "categories": ["restaurant"]},
+                    "address": {"municipality": town, "countrySubdivision": "IL",
+                                "freeformAddress": f"1 Main St, {town}, IL"}}
+        if q == "Shelbyville, IL":           # where the default town is
+            return httpx.Response(200, json={"results": [{"type": "Geography", "position": town_at,
+                                                          "address": {"municipality": "Shelbyville",
+                                                                      "countrySubdivision": "IL",
+                                                                      "freeformAddress": "Shelbyville, IL"}}]})
+        if "Shelbyville" in q:               # the search made from the default town
+            return httpx.Response(200, json={"results": [diner("Shelbyville", town_at)]})
+        return httpx.Response(200, json={"results": [diner("Ogdenville", {"lat": 39.81, "lon": -89.6})]})
+
+    def router(**kw):
+        return route.Router("KEY", http=httpx.Client(transport=httpx.MockTransport(handler)), **kw)
+
+    # no town said: the default town's diner (searched for from there), not the nearer one elsewhere
+    tt = router(default_city="Shelbyville", home_state="IL")
+    assert tt.geocode("Main Street Diner", near=(39.8, -89.6))["name"] == "Main Street Diner, Shelbyville"
+    assert "Shelbyville, IL" in asked                      # the town was looked up once...
+    asked.clear()
+    tt.geocode("Main Street Diner", near=(39.8, -89.6))
+    assert "Shelbyville, IL" not in asked                  # ...and remembered
+    # a town said: left alone (one search)
+    asked.clear()
+    assert tt.geocode("Main Street Diner in Ogdenville", near=(39.8, -89.6))["name"] == "Main Street Diner, Ogdenville"
+    assert len(asked) == 1
+    # far from the default town (a road trip): the nearest one
+    assert tt.geocode("Main Street Diner", near=(36.0, -89.6))["name"] == "Main Street Diner, Ogdenville"
+    # no defaults: one search, the nearest match
+    asked.clear()
+    assert router().geocode("Main Street Diner", near=(39.8, -89.6))["name"] == "Main Street Diner, Ogdenville"
+    assert len(asked) == 1
+
+
+def test_default_state_setting_and_where_said():
+    assert route.state_code("Illinois") == "IL" and route.state_code("il") == "IL" and route.state_code("Gotham") == ""
+    assert route.names_where("Diner in Springfield") and route.names_where("12 Oak St, Springfield")
+    assert route.names_where("Diner IL") and not route.names_where("Main Street Diner")

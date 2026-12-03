@@ -598,8 +598,9 @@ class RemoteServer:
         try:
             await loop.run_in_executor(None, trips.start, dest, lat, lon)
         except TripError as e:
+            log.warning("car app trip not started (%s)", e.kind)
             return web.json_response({"ok": False, "error": str(e)}, status=e.status)
-        log.info("trip started from the car app")
+        log.warning("car app started a trip (%s)", "a picked place" if lat is not None else "a place by name")
         return web.json_response({"ok": True, "trip": trips.summary()})
 
     # ------------------------------------------------------------ home devices (the app's Home screens)
