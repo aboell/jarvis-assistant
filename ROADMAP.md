@@ -35,6 +35,22 @@ business or network is in this repository. Every personal detail lives in the us
   (speech recognition, Piper or Kokoro voice, wake word) download into `models/` on first use; after that
   Jarvis starts offline. Tested from a fresh copy with no config, packages or models.
 
+## Done (stage 2)
+
+- AI choices: one AUTO order (`[llm] order`) across local models, Claude and ChatGPT (through the user's own
+  Codex CLI sign-in), plus REMOTE JARVIS, which passes questions to another Jarvis's AI.
+- The remote API (`[remote]`) on several addresses, with routes and saved places, and a test script.
+- The assistant's name everywhere it's seen or heard, and a custom wake-word guide.
+- Home brands as self-describing modules (`home_brands.py`, a template and a contributor guide), so people
+  can add brands they can test.
+- HOME > + ADD DEVICES: a network scan for local devices, the cloud accounts' status, and set-up guided
+  through SETTINGS with SAVE & CHECK.
+- Announcements when a home service stops answering (silenceable), with NO ACCESS tiles that keep its devices on
+  screen.
+- Clickable web addresses in set-up and settings help, opened in the default browser.
+- LINK TO ...: a second device uses the main Jarvis as if sitting at it (views, files, announcements,
+  tools), with read-only linked settings.
+
 ## Next
 
 - Defaults in one place: `config.example.toml` as the base layer under `config.toml`, instead of defaults

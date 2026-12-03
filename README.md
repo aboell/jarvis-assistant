@@ -268,8 +268,9 @@ browser tab instead.
   SERVER/LOCAL tag + timing on each answer; typed commands (press `/` to focus);
   a **Talk** button (no wake word needed); in-browser approve/decline for
   confirmations.
-- **Intelligence routing** — AUTO (server, falling back to this PC when busy or
-  slow), SERVER, or LOCAL, with live status of both models.
+- **Intelligence routing** — AUTO (your `[llm] order`, falling back down the list when one is busy,
+  slow or unreachable), SERVER, LOCAL, and CLAUDE / CHATGPT / REMOTE JARVIS when those are set up, with the
+  live status of each. **LINK TO <NAME>** sits above them when `[link]` is set (see below).
 - **Audio** — microphone on/off (off = Jarvis isn't listening at all) with a level
   meter, and speak-replies on/off.
 - **Telemetry / agenda / weather** — CPU, RAM, GPU, VRAM, disks; today's and
@@ -572,7 +573,6 @@ Cloud-connected appliances, configured in their own sections under `[home]`:
 | `[home.lg]` | LG ThinQ washer/dryer: state, time left, "the dryer has finished" | Personal Access Token from connect-pat.lgthinq.com |
 | `[home.nest]` | Nest thermostat: temperature, setpoint, mode, eco, fan | Google Device Access project + `python -m jarvis.tools.nest auth` |
 | `[home.ring]` | Ring cameras: status, battery, motion history, snapshots, motion detection, siren (asks first), real-time motion announcements | `python -m jarvis.tools.ring auth` (unofficial API; only a refresh token is stored) |
-
 | `[home.mocreo]` | MOCREO sensors, read locally: the hub runs in Hybrid Mode and publishes to an MQTT broker you run (Mosquitto, for example), and Jarvis subscribes read-only. Temperature / leaks, named in `[home.mocreo.names]`; alerts for leaks, per-sensor limits (`[home.mocreo.limits]`) and sensors that go quiet | An MQTT user for Jarvis on the broker (`mqtt_host`, `mqtt_user`, `mqtt_password` in `config.toml`) |
 | `[home.ge]` | GE appliances via SmartHQ, live connection: the dishwasher's state, wash stage, time left, door, rinse aid, "the dishwasher has finished"; the dishwasher can also be started, paused or cancelled (GE's remote start: someone must close the door and press Remote Enable on it first, so it can't start open or empty). Other GE appliances are read-only | `python -m jarvis.tools.ge auth` (handles the emailed code; only a refresh token is stored) |
 | `[home.chargepoint]` | ChargePoint home charger: plugged in / charging, kW, kWh and miles added, start / stop, "the car has finished charging" | `python -m jarvis.tools.chargepoint auth` (password, or the browser's `auth-session` cookie if the bot check blocks it) |
@@ -607,7 +607,25 @@ address: those are checked on the few ports these devices answer on. A range che
 in a few seconds, which a firewall with intrusion prevention may notice. Tick the devices, name them, and
 ADD (it asks first, keeps a backup of `config.toml`, skips ones already there), then restart. The same
 window lists the cloud accounts (LG, GE, Nest, Ring, Meross, Govee, Blueair, B-hyve, ChargePoint, MOCREO,
-FortiGate), whether each is set up, and what it needs.
+FortiGate), whether each is **SUCCESSFULLY SET UP**, and what it needs. A scan's progress and result
+("Scanning…", "3 new devices found", "Nothing found there") show in bold yellow at the top of the results,
+so they don't get lost among earlier findings.
+
+**Guided set-up.** Each thing an account still needs is a link. It opens SETTINGS at the exact field to
+fill in, with the help next to it (web addresses in help text open in your browser in a new tab). **SAVE &
+CHECK** saves the change and tests the account right away. **BACK TO DEVICES** returns to the scan results
+to carry on. A sign-in that needs a password still runs in a terminal (`python -m jarvis.tools.<brand>
+auth`); the link shows the command.
+
+**When a service stops answering.** If a home service that was working can't be reached, Jarvis says so
+once, for example "The Nest sign-in has expired, so I can't reach it. Sign in again to reconnect it.", and
+again when it's reachable. A sign-in that expired or was refused is announced at once; a service that just doesn't answer,
+after two failed checks in a row. Its devices stay on the HOME screen as **NO ACCESS** tiles with what's
+wrong and since when, plus **NETWORK ✓ / ✗ · ACCESS ✗**: a ✓ means the service still answered, so your
+network is fine and only the account is the problem. To silence these announcements, say "stop telling me
+when home services can't be reached" (or "stop the Nest alerts" for one service) and "turn those back on"
+to resume; that writes `announce_unavailable = false` under `[home]` or the one `[home.<brand>]`, which you
+can also set yourself.
 
 **HOME screen.** The HUD's HOME tab (or "show home status") shows every device above, grouped (lights,
 climate, TVs, speakers, appliances, car, cameras, plugs, office), with the internet status and who's home
@@ -627,8 +645,8 @@ network row) opens its graphs for 24 hours, 7 days, 30 days or a year. Ask by vo
 living room TV on today?", "how cold did the garage freezer get last night?", "how often did the sprinklers
 run this month?", "when did Alex get home?", "what was on the most this week?" (the `home_history` tool).
 
-Pairing certificates and tokens are kept in `data/home/`. The FortiGate allows only this PC to
-reach these ports, one way (devices on the IoT network can't start connections back).
+Pairing certificates and tokens are kept in `data/home/`. If your devices are on a separate IoT network,
+let only this PC reach these ports, one way, so devices on the IoT network can't start connections back.
 
 Risky actions (currently: deleting a memory) ask for a spoken or typed yes/no,
 and the code — not the model — decides whether it happened.

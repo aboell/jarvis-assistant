@@ -57,6 +57,21 @@ A few rules that keep Jarvis responsive and safe:
 - **Sign-in command.** A sign-in that needs a password goes in a `python -m jarvis.tools.<brand> auth` command. See `meross.py` or `blueair.py`.
 - **Asking first.** Anything that could cause harm or cost money, such as a siren, watering or unlocking, asks first. See how `bhyve.py` and `ring.py` use `reg` for a spoken yes. Use a custom `start` to get `ctx.reg`.
 
+## When the service can't be reached
+
+You don't write any code for outages. Let `load()` and `act()` raise when the service fails; Jarvis does the rest. It sorts the error into one of four kinds:
+
+| kind | the error says | what the user hears |
+|---|---|---|
+| `signin` | `expired`, `invalid_grant`, `401`, `unauthorized`, `not signed in`, or it's a `NeedsSignIn` exception | at once: the sign-in has expired; sign in again with your `auth` command |
+| `refused` | `403`, `forbidden`, `access denied`, `blocked` | at once: the service is refusing the connection |
+| `no_answer` | a timeout, `connection refused`, `502`-`504`, a name that won't resolve | after two failures in a row: the service isn't answering |
+| `error` | anything else | after two failures in a row: it isn't working |
+
+Jarvis says each outage once, and again when the brand is reachable. While it's down, the devices it last had stay on the HOME screen as **NO ACCESS** tiles showing what's wrong. So keep error messages plain, and keep the library's own wording when it already says "expired" or "403". If your sign-in can lapse, raise a `NeedsSignIn` exception (any class with that name) from `load()`. Then the message points the user at your `auth` command, which Jarvis finds in your `setup` text.
+
+Users can silence these with `announce_unavailable = false` in `[home]`, or in just your `[home.<key>]`.
+
 ## The `BRAND` declaration
 
 | field | what it's for |
