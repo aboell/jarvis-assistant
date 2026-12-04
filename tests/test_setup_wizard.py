@@ -163,3 +163,21 @@ def test_lm_studio_small_context_is_explained(monkeypatch):
     monkeypatch.setattr(sw.httpx, "post", lambda url, timeout, json: _R({"choices": [{"message": {"content": "ready"}}]}))
     out = sw.probe("http://localhost:1234/v1", "gemma")
     assert out["ok"] is False and out["context"] == 4096 and "LM Studio" in out["error"]
+
+
+def test_vpn_answers(cfg, monkeypatch):
+    sw.save(answers(ai="ssh", ssh_host="gpu-box", model="llama3", vpn=True, vpn_host="jump.vpn.example",
+                    vpn_restart='schtasks /run /tn "\\Jarvis Restart VPN"'))
+    d = tomllib.loads(cfg.read_text(encoding="utf-8"))
+    assert d["llm"]["vpn"] == {"check_host": "jump.vpn.example",
+                               "restart_command": 'schtasks /run /tn "\\Jarvis Restart VPN"'}
+    monkeypatch.setattr(sw, "DEFAULT_CONFIG", cfg)
+    assert sw._current_vpn() == d["llm"]["vpn"]                     # the wizard starts from it next time
+    sw.save(answers(ai="claude", model=""))                         # a cloud AI leaves it alone
+    assert "vpn" in tomllib.loads(cfg.read_text(encoding="utf-8"))["llm"]
+    sw.save(answers(ai="network", url="http://192.168.1.20:11434/v1", vpn=True, vpn_host="jump.vpn.example"))
+    assert tomllib.loads(cfg.read_text(encoding="utf-8"))["llm"]["vpn"] == {"check_host": "jump.vpn.example"}
+    sw.save(answers(ai="network", url="http://192.168.1.20:11434/v1"))       # unticked: gone
+    assert "vpn" not in tomllib.loads(cfg.read_text(encoding="utf-8"))["llm"]
+    with pytest.raises(ConfigError):
+        sw.save(answers(ai="ssh", ssh_host="gpu-box", model="llama3", vpn=True, vpn_host=" "))

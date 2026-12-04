@@ -32,6 +32,11 @@ class LLMConfig:
     # Optional SSH port-forward to reach a model server that only listens on
     # its own localhost: {"ssh_host": "ai", "local_port": 11435, "remote_port": 11434}
     tunnel: dict = field(default_factory=dict)
+    # Optional VPN the way to the model server depends on (tunnel.LinkWatch): a host only reachable over
+    # the VPN, and the command that restarts it when it drops:
+    # {"check_host": "jump.vpn.example", "check_port": 22, "restart_command": "schtasks /run /tn ...",
+    #  "fail_checks": 3, "max_restarts_per_hour": 3}
+    vpn: dict = field(default_factory=dict)
     # Optional second local server used when the primary is unreachable:
     # {"base_url": "http://localhost:1234/v1", "model": "...", "reasoning_effort": "none"}
     fallback: dict = field(default_factory=dict)

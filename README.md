@@ -98,6 +98,44 @@ an SSH port-forward to a model server that only listens on its own localhost
 `[llm.fallback]`, a second server (for example LM Studio on this computer) answers when the main one is unreachable
 or busy, and the main one is retried after a while.
 
+**When the VPN drops.** If the model server is reached over a VPN, `[llm.vpn]` lets Jarvis restart it.
+Jarvis checks the way to the server every 30 s and mends only the link that broke: a closed SSH tunnel is
+reopened, a stuck one reconnected; when `check_host` (only reachable over the VPN) stops answering while the
+internet still works, 3 checks running, it runs `restart_command` (at most 3 times an hour). No internet: it
+waits. The VPN fine but the server not answering: it says so. What's wrong shows on the AI server's entry in
+the HUD's backend list (hover it) and in `jarvis.log`.
+
+Restarting a VPN needs admin rights, which Jarvis doesn't have. On Windows, once, in an **admin** PowerShell,
+make a scheduled task that restarts the VPN's service, and let your account start it (for WireGuard the
+service is `WireGuardTunnel$<tunnel name>`; `Get-Service WireGuardTunnel*` lists them):
+
+```powershell
+$svc = 'WireGuardTunnel$MyTunnel'
+$a = New-ScheduledTaskAction -Execute "$env:windir\System32\cmd.exe" -Argument "/c net stop `"$svc`" & net start `"$svc`""
+$p = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+Register-ScheduledTask -TaskPath '\' -TaskName 'Jarvis Restart VPN' -Action $a -Principal $p -Force
+# let your own account (not an admin) run it; Task Scheduler keeps its own permissions for each task
+$sid = ([Security.Principal.NTAccount]'YourAccount').Translate([Security.Principal.SecurityIdentifier]).Value
+$ts = New-Object -ComObject Schedule.Service; $ts.Connect()
+$t = $ts.GetFolder('\').GetTask('Jarvis Restart VPN')
+$t.SetSecurityDescriptor($t.GetSecurityDescriptor(4) + "(A;;GRGX;;;$sid)", 0)
+```
+
+`YourAccount` is the Windows account Jarvis runs under (`whoami`). Keep the task at the top level of Task
+Scheduler: a task folder stays admins-only. Check it from your normal PowerShell, without running it:
+`schtasks /query /tn "\Jarvis Restart VPN"` (Ready = good, "Access is denied" = the last line didn't run).
+
+then in `config.toml`:
+
+```toml
+[llm.vpn]
+check_host = "jump.vpn.example"            # e.g. the SSH jump host's VPN name
+restart_command = 'schtasks /run /tn "\Jarvis Restart VPN"'
+```
+
+Mac/Linux: `restart_command = "sudo -n wg-quick down wg0; sudo -n wg-quick up wg0"`, with a sudoers rule
+allowing `wg-quick` without a password.
+
 **Optional Claude tier (your subscription).** `[llm.claude]` adds Claude as an
 opt-in cloud tier: pick **CLAUDE** in the HUD, or let **AUTO** use it only when
 the local models fail. Jarvis runs the official Claude Code CLI

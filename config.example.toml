@@ -54,6 +54,22 @@ ollama_context = 0
 # ssh_host = "gpu-box"     # a Host entry in ~/.ssh/config (C:\Users\<you>\.ssh\config)
 # local_port = 11435       # a free port on this PC (not 11434 or 1234 if those servers run here too)
 # remote_port = 11434      # the server's port on that computer: Ollama 11434, LM Studio 1234
+#
+# Jarvis checks the way to the model server every 30 s: if the tunnel closed it opens it again, and if
+# nothing answers through a running ssh it reconnects it (the HUD's backend list says what's wrong).
+
+# Optional: the model server is reached over a VPN (WireGuard, Tailscale, ...) that sometimes drops.
+# check_host only answers over the VPN; when it stops answering while the internet still works,
+# fail_checks times running (30 s apart), Jarvis runs restart_command. Off unless check_host is set.
+# Restarting a VPN needs admin rights: on Windows, make a scheduled task that does it (README, "When
+# the VPN drops") and let Jarvis start it. Mac/Linux: e.g. "sudo -n wg-quick down wg0; sudo -n
+# wg-quick up wg0" with a sudoers rule for wg-quick.
+# [llm.vpn]
+# check_host = "jump.vpn.example"     # a host only reachable over the VPN ("host" or "host:port")
+# check_port = 22                     # its port when check_host has none
+# restart_command = 'schtasks /run /tn "\Jarvis Restart VPN"'
+# fail_checks = 3                     # failed checks in a row before a restart
+# max_restarts_per_hour = 3
 
 # Optional: a second server for when the main one is unreachable or busy, usually Ollama or LM Studio
 # on this PC.

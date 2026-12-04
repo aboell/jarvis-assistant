@@ -572,6 +572,11 @@ class Agent:
                     status, detail = "missing", f"{model} not on server"
             except Exception as e:
                 status, detail = "offline", type(e).__name__
+                if name == "primary":
+                    from .tunnel import WATCH
+
+                    if WATCH is not None and WATCH.note:      # which link is down, and what's being done
+                        detail = WATCH.note
             if name == "primary" and status == "online":
                 self._ps_cache = None
                 busy = self._primary_busy_elsewhere()

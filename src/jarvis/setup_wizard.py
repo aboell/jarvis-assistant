@@ -57,7 +57,18 @@ def status() -> dict:
         servers = dict(zip(KNOWN_SERVERS, pool.map(found, KNOWN_SERVERS.values())))
     return {"configured": DEFAULT_CONFIG.exists(), "phone_link": phone_link,
             "claude_cli": shutil.which("claude") is not None, "codex_cli": _codex_found(),
-            "servers": servers, **_audio_devices()}
+            "servers": servers, "vpn": _current_vpn(), **_audio_devices()}
+
+
+def _current_vpn() -> dict:
+    """[llm.vpn] as config.toml has it now, so the wizard starts from it (and saving doesn't drop it)."""
+    import tomllib
+
+    try:
+        v = tomllib.loads(DEFAULT_CONFIG.read_text(encoding="utf-8")).get("llm", {}).get("vpn", {})
+    except Exception:  # noqa: BLE001
+        return {}
+    return {k: str(v[k]) for k in ("check_host", "restart_command") if isinstance(v, dict) and v.get(k)}
 
 
 def _codex_found() -> bool:
@@ -215,6 +226,16 @@ def save(ans: dict) -> dict:
         raise ConfigError("Give the SSH host (a name from your ~/.ssh/config).")
     if ai in ("local", "network", "ssh") and not s("model"):
         raise ConfigError("Pick the model to use.")
+    if ai == "local":                          # [llm.vpn]: the way to another computer's model server
+        ch["llm.vpn"] = None
+    elif ai in ("network", "ssh"):
+        if ans.get("vpn"):
+            if not s("vpn_host"):
+                raise ConfigError("Give the VPN check host (a computer only reachable over the VPN).")
+            ch["llm.vpn"] = {"check_host": s("vpn_host"), **({"restart_command": s("vpn_restart")}
+                                                               if s("vpn_restart") else {})}
+        else:
+            ch["llm.vpn"] = None
     res = config_editor.apply_changes(ch)
     log.info("setup saved (%s)", ai or "no AI change")
     return res

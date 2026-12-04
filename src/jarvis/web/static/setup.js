@@ -10,6 +10,7 @@
   let info = null, step = 0, saved = null;
   const A = { name: J.name || "Jarvis", address: "", location: "", units: "imperial", ai: "local", server: "lmstudio",
     url: "http://localhost:1234/v1", model: "", ssh_host: "", local_port: 11435, remote_port: 11434, claude: false,
+    vpn: false, vpn_host: "", vpn_restart: "",
     input_device: "", output_device: "", texts_show: false, texts_announce: false };
   let models = [], tested = null;
 
@@ -69,6 +70,7 @@
     if (A.ai === "ssh") where = field("SSH host", text("ssh_host", "a name from your ~/.ssh/config"),
         "A Host entry in C:\\Users\\<you>\\.ssh\\config. Test it first: ssh <host> hostname should answer without a password.")
       + `<div class="su-row">${field("Port on that computer", text("remote_port"), "Ollama 11434, LM Studio 1234.")}${field("Port here", text("local_port"), "Any free port, e.g. 11435.")}</div>`;
+    if (A.ai === "network" || A.ai === "ssh") where += vpnBlock();
     const canTest = A.ai !== "ssh";
     const opts = models.map((m) => `<option ${m === A.model ? "selected" : ""}>${esc(m)}</option>`).join("");
     return where + (canTest ? `<div class="su-row"><button class="btn" id="su-find">FIND MODELS</button>
@@ -77,10 +79,20 @@
         ${models.length && A.model ? `<div id="su-model-info">${J.modelInfoHtml(details[A.url + "|" + A.model])}</div>` : ""}`
       : field("Model name", text("model", "e.g. qwen3:8b"), "Exactly as that computer lists it: Ollama as `ollama list` shows (e.g. qwen3:8b), LM Studio its model identifier. Give it a 16k context there. It's checked after the restart, once the SSH link is up."));
   }
+  // [llm.vpn]: that computer is reached over a VPN; checked every 30 s, restarted when it drops
+  function vpnBlock() {
+    return `<div class="su-group">${check("vpn", "It's reached over a VPN", `WireGuard, Tailscale… ${A.name || "Jarvis"} checks the way to it every 30 s and can restart the VPN when it drops.`)}
+      ${A.vpn ? field("VPN check host", text("vpn_host", "e.g. jump.vpn.example"),
+          "A computer only reachable over the VPN: \"host\" or \"host:port\" (port 22 if none). Its VPN name or address.")
+        + field("Restart command (optional)", text("vpn_restart", 'schtasks /run /tn "\\Jarvis Restart VPN"'),
+          "Restarting a VPN needs admin rights. On Windows, make the scheduled task in the README (\"When the VPN drops\") once, then give the command that starts it. Left empty, it only tells you the VPN is down.")
+        : ""}</div>`;
+  }
   function checkAi() {
     if (A.ai === "claude" || A.ai === "chatgpt") return "";
     if (A.ai === "ssh" && !A.ssh_host.trim()) return "Give the SSH host.";
     if (!A.model) return A.ai === "ssh" ? "Give the model name." : "Click FIND MODELS and pick one.";
+    if (A.vpn && (A.ai === "network" || A.ai === "ssh") && !A.vpn_host.trim()) return "Give the VPN check host.";
     return "";
   }
 
@@ -109,6 +121,7 @@
     return `<p class="su-lead">Ready to save:</p><ul class="su-sum">
       <li><b>${esc(A.name)}</b>${A.address ? `, calling you <b>${esc(A.address)}</b>` : ""}${A.location ? `, in ${esc(A.location)}` : ""} (${esc(A.units)})</li>
       <li>AI: ${esc(aiText)}${A.model && A.ai !== "claude" && A.ai !== "chatgpt" ? `, model <b>${esc(A.model)}</b>` : ""}</li>
+      ${A.vpn && (A.ai === "network" || A.ai === "ssh") ? `<li>VPN: checked through <b>${esc(A.vpn_host)}</b>; ${A.vpn_restart ? "restarted when it drops" : "reported when it drops (no restart command)"}</li>` : ""}
       <li>Microphone: ${esc(A.input_device || "Windows default")}; speaker: ${esc(A.output_device || "Windows default")}</li>
       <li>Texts: ${A.texts_show ? (A.texts_announce ? "shown and read out" : "shown, not read out") : "off"}</li></ul>`;
   }
@@ -137,7 +150,7 @@
           if (A.ai === "network") A.url = "";
         }
         if (k === "texts_show" && !A.texts_show) A.texts_announce = false;
-        if (["ai", "server", "texts_show"].includes(k) || (k === "model" && tested)) { if (k === "model") tested = null; render(); }
+        if (["ai", "server", "texts_show", "vpn"].includes(k) || (k === "model" && tested)) { if (k === "model") tested = null; render(); }
       });
     });
     box.querySelectorAll('input[name="addr"]').forEach((r) => r.addEventListener("change", () => {
@@ -230,6 +243,7 @@
     try { info = await J.api("/api/setup"); } catch (e) { return; }
     step = 0; saved = null; tested = null; models = [];
     if (info.servers?.ollama && !info.servers?.lmstudio) { A.server = "ollama"; A.url = "http://localhost:11434/v1"; }
+    if (info.vpn?.check_host) { A.vpn = true; A.vpn_host = info.vpn.check_host; A.vpn_restart = info.vpn.restart_command || ""; }
     veil.hidden = false; render();
   }
   J.openSetup = open;

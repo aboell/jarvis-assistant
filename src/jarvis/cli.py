@@ -75,6 +75,16 @@ def start_tunnel(cfg) -> None:
     atexit.register(_tunnel.stop)
 
 
+def start_watch(cfg) -> None:
+    """Watch the way to the model server (tunnel.LinkWatch) when it runs through a tunnel or a VPN."""
+    from . import tunnel
+
+    if tunnel.WATCH is not None or not (_tunnel is not None or (cfg.llm.vpn or {}).get("check_host")):
+        return
+    tunnel.WATCH = tunnel.LinkWatch(cfg.llm.base_url, _tunnel, cfg.llm.vpn)
+    tunnel.WATCH.start()
+
+
 def _models_at(base_url: str) -> list[str] | None:
     import httpx
 
@@ -88,6 +98,7 @@ def _models_at(base_url: str) -> list[str] | None:
 
 def check_server(cfg) -> bool:
     start_tunnel(cfg)
+    start_watch(cfg)
     ok = False
     ids = _models_at(cfg.llm.base_url)
     if ids is None:
