@@ -56,6 +56,18 @@ Endpoints (JSON):
                                          no_position | not_found | no_tomtom | routing | starting} - only
                                          not_found means "ask Jarvis instead" (POST /v1/ask, not this again).
                                          The request and its result show in COMMS and the car conversation.
+  POST /v1/texts {"messages": [{"id", "at_ms", "sent", "number", "name", "text", "thread", "picture"}]}
+                                      -> {"ok", "stored", "skipped", "count", "latest_ms"}: the phone app's own
+                                         SMS/MMS (its text sync), up to 1000 a request; the same id again
+                                         replaces it. Kept 30 days (tools/texts.py PhoneStore) for the HUD,
+                                         read_texts and announcements; they win over Phone Link while the app
+                                         keeps sending. id unique per message ("sms:123", "mms:45"); at_ms epoch
+                                         ms; sent true for the user's own; number the other party (group: comma
+                                         separated); name the phone's contact name ("" if none). 403 reason
+                                         "disabled" when texts are off on the home Jarvis ([texts] enabled).
+  GET  /v1/texts/state                -> {"enabled", "count", "latest_ms", "last_push", "keep_days", "source"}:
+                                         where to resume (send what's newer than latest_ms)
+  DELETE /v1/texts                    -> {"ok"}: everything the phone sent, deleted (sync turned off there)
   POST /v1/heartbeat {"in_car", "location"}  (every ~60 s while driving)
                                       -> {"alerts": [{"id", "text", "kind", "sentences", "category"?}],
                                           "trip": {...} | null}
@@ -204,6 +216,9 @@ class RemoteServer:
             web.get("/v1/map/{id}.png", self.map_png),
             web.get("/v1/radar/{id}.png", self.radar_png),
             web.get("/v1/tile/{kind}/{z}/{x}/{y}.png", self.tile_png),
+            web.post("/v1/texts", self.texts_post),
+            web.get("/v1/texts/state", self.texts_state),
+            web.delete("/v1/texts", self.texts_delete),
             web.get("/api/mobile/map/{id}.png", self.map_png),
             web.post("/api/mobile/transcribe", self.transcribe),
             web.post("/api/mobile/stt", self.transcribe),
@@ -737,6 +752,61 @@ class RemoteServer:
         if png is None:
             return web.json_response({"error": "no such map (they're kept for the last 30)"}, status=404)
         return web.Response(body=png, content_type="image/png", headers={"Cache-Control": "private, max-age=600"})
+
+    def _texts(self):
+        desk = self.ctl.agent
+        return getattr(desk.tools if desk is not None else None, "texts", None)
+
+    def _texts_off(self):
+        if self.ctl.agent is None:
+            return web.json_response({"ok": False, "error": "Still starting.", "reason": "starting"}, status=503)
+        return web.json_response({"ok": False, "error": "Texts are turned off on the home computer ([texts] enabled).",
+                                  "reason": "disabled"}, status=403)
+
+    async def texts_post(self, request):
+        """Texts the phone app sends (its own SMS/MMS): kept for the HUD, read_texts and announcements.
+        Only counts are logged, never who or what."""
+        from ..tools.texts import _publish
+
+        texts = self._texts()
+        if texts is None:
+            return self._texts_off()
+        try:
+            body = await request.json()
+        except Exception:  # noqa: BLE001
+            body = None
+        msgs = body.get("messages") if isinstance(body, dict) else None
+        if not isinstance(msgs, list):
+            return web.json_response({"ok": False, "error": "Send {\"messages\": [...]}.", "reason": "bad_request"},
+                                     status=400)
+        if len(msgs) > 1000:
+            return web.json_response({"ok": False, "error": "At most 1000 messages a request.",
+                                      "reason": "too_many"}, status=413)
+        res = await asyncio.to_thread(texts.phone.add, msgs)
+        log.info("phone app sent %d texts (%d new or changed, %d skipped)", len(msgs), res["stored"], res["skipped"])
+        if res["stored"]:
+            _publish({"type": "texts"})               # the HUD's TEXT MESSAGES panel reloads
+        return web.json_response({"ok": True, **res})
+
+    async def texts_state(self, request):
+        texts = self._texts()
+        if texts is None:
+            return web.json_response({"enabled": False, "pending": self.ctl.agent is None})
+        from ..tools.texts import KEEP_DAYS
+
+        st = await asyncio.to_thread(texts.phone.state)
+        return web.json_response({"enabled": True, "keep_days": KEEP_DAYS, "source": texts.name(), **st})
+
+    async def texts_delete(self, request):
+        from ..tools.texts import _publish
+
+        texts = self._texts()
+        if texts is None:
+            return self._texts_off()
+        await asyncio.to_thread(texts.phone.forget)
+        log.warning("phone app's texts deleted (text sync turned off on the phone)")
+        _publish({"type": "texts"})
+        return web.json_response({"ok": True})
 
     async def tile_png(self, request):
         """One TomTom map tile for the phone's route map (explore.TomTom.tile, cached on the PC)."""

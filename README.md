@@ -621,8 +621,13 @@ Phone Link syncs (recent SMS and MMS; not RCS chat messages), with names from th
 MESSAGES** panel, under FOCUS · VIP, lists the last 24 hours. New texts are announced ("Text from
 Alex: ..."); a sender not in your contacts is only "a text from a number not in your contacts".
 Announcements follow the Speak switch, the `[email]` quiet hours and focus mode (VIPs by name come
-through). Jarvis only reads Phone Link's database (opened read-only), never sends a text, and never logs
-a message's words.
+through). Jarvis never sends a text, and never logs a message's words.
+
+Where the texts come from: the phone app, with its text sync turned on, sends its own SMS and MMS (with
+the phone's contact names) to `POST /v1/texts`; they're kept 30 days in `data/texts.db` and used while
+the app keeps sending. Otherwise Jarvis reads Phone Link's database (opened read-only). Since December
+2026 Phone Link encrypts that database; Jarvis then says so (on the HUD and when asked) instead of
+showing the last texts it could read. Turning sync off in the app deletes what it sent (`DELETE /v1/texts`).
 
 **Speak switch.** With *Speak replies* off on the HUD Jarvis says nothing out loud, neither replies nor
 announcements (email, texts, reminders, home alerts, meeting prep) nor chimes; everything still shows

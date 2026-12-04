@@ -800,7 +800,8 @@ class WebServer:
         if link is None:
             return web.json_response({"available": False, "pending": self._reg() is None, "items": []})
         items = await asyncio.to_thread(link.recent, 24)
-        return web.json_response({"available": True, "items": items})
+        ok = await asyncio.to_thread(link.available)
+        return web.json_response({"available": ok, "items": items, "note": "" if ok else link.note()})
 
     async def vips_get(self, request):
         return web.json_response(self._vip_state())

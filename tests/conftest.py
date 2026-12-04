@@ -19,6 +19,7 @@ def _texts_sandbox(tmp_path, monkeypatch):
     from jarvis.tools import texts
 
     monkeypatch.setattr(texts, "PHONE_LINK_ROOT", tmp_path / "no-phone-link")
+    monkeypatch.setattr(texts, "PHONE_STORE", tmp_path / "no-phone-store" / "texts.db")
     monkeypatch.setattr(texts, "LISTENERS", [])
 
 

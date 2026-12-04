@@ -710,7 +710,7 @@
     if (!texts.available) {
       $("texts-count").textContent = "24H";
       $("texts-list").innerHTML = texts.pending ? `<div class="empty">Loading…</div>`
-        : `<div class="empty">Phone Link isn't set up on this PC, so texts can't be shown.</div>`;
+        : `<div class="empty">${esc(texts.note || "Phone Link isn't set up on this PC, so texts can't be shown.")}</div>`;
       return;
     }
     if (!items.length) {

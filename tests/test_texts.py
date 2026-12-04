@@ -142,3 +142,78 @@ def test_new_texts_are_announced_by_the_desk_rules(tmp_path, monkeypatch):
     arrive(7, 1, "+13125550101", "Hello again")
     w.check(said.append)
     assert len(said) == 3
+
+
+# ---- Phone Link's encrypted store (December 2026) and texts the phone app sends
+
+def _encrypt_phone_link(link):
+    enc = link.folder / ".encrypted"
+    enc.mkdir()
+    (enc / "phone.db").write_bytes(b"AesGcm1SQLite3\x00" + b"\x00" * 4096)
+    (link.folder / "contacts.db").write_bytes(b"AesGcm1SQLite3\x00" + b"\x00" * 4096)
+
+
+def test_encrypted_phone_link_says_so_instead_of_old_texts(tmp_path, caplog):
+    link = _fake_phone_link(tmp_path / "pl", MSGS)
+    assert not link.encrypted() and link.messages(NOW - 3600)
+    _encrypt_phone_link(link)
+    assert link.encrypted()
+    t = texts.Texts(link, texts.PhoneStore(tmp_path / "store" / "texts.db"))
+    assert not t.available() and t.recent() == []
+    out = t.read_texts()
+    assert out.startswith("NOT AVAILABLE") and "encrypts" in out and "Running late" not in out
+    assert "encrypts" in t.note()
+    w = texts.TextWatcher(t, {})
+    assert w.check() == []                                   # quietly nothing, no stale texts
+    assert "contacts unreadable" not in caplog.text
+
+
+def _sent(n=0, **kw):
+    m = {"id": f"sms:{n}", "at_ms": int((NOW - 60 * (n + 1)) * 1000), "sent": False, "number": "+12175550101",
+         "name": "Alex Doughty", "text": f"Message {n}", "thread": "7", "picture": False}
+    m.update(kw)
+    return m
+
+
+def test_phone_store_keeps_what_the_phone_sends(tmp_path):
+    store = texts.PhoneStore(tmp_path / "data" / "texts.db")
+    assert not store.available() and store.state() == {"count": 0, "latest_ms": None, "last_push": None}
+    res = store.add([_sent(0), _sent(1, sent=True, name="", number="+12175550199"),
+                     _sent(2, name="", number="+12175550188", text="", picture=True),
+                     {"id": "x"}, "junk", _sent(3, at_ms=True), _sent(4, at_ms=int((NOW + 3 * 86400) * 1000)),
+                     _sent(5, at_ms=int((NOW - 40 * 86400) * 1000))])
+    assert res["stored"] == 4 and res["skipped"] == 4 and res["count"] == 3       # 40 days old: pruned
+    assert res["latest_ms"] == _sent(0)["at_ms"]
+    assert store.available() and store.fresh()
+    msgs = store.messages(NOW - 3600)
+    assert [m["id"] for m in msgs] == ["psms:0", "psms:1", "psms:2"]
+    assert msgs[0]["who"] == "Alex Doughty" and msgs[0]["known"] and not msgs[0]["sent"]
+    assert msgs[1]["sent"] and msgs[1]["who"] == "(217) 555-0199" and not msgs[1]["known"]
+    assert msgs[2]["picture"] and msgs[2]["text"] == ""
+    assert store.add([_sent(0, text="Message 0, edited")])["count"] == 3       # same id: replaced
+    assert store.messages(NOW - 3600)[0]["text"] == "Message 0, edited"
+    out = store.read_texts(who="Alex")
+    assert "from Alex Doughty: Message 0, edited" in out
+    store.forget()
+    assert not store.path.exists() and not store.available()
+
+
+def test_the_phone_app_wins_while_it_keeps_sending(tmp_path, monkeypatch):
+    link = _fake_phone_link(tmp_path / "pl", MSGS)
+    store = texts.PhoneStore(tmp_path / "store" / "texts.db")
+    t = texts.Texts(link, store)
+    assert t.name() == "phone_link"
+    store.add([_sent(0)])
+    assert t.name() == "phone" and [m["id"] for m in t.messages(NOW - 3600)] == ["psms:0"]
+    monkeypatch.setattr(texts, "PHONE_FRESH_S", 0)               # the app went quiet: Phone Link again
+    assert t.name() == "phone_link"
+    _encrypt_phone_link(link)                                     # ... unless Phone Link can't be read
+    assert t.name() == "phone" and t.available()
+
+
+def test_registered_for_the_phone_app_without_phone_link(tmp_path):
+    reg = ToolRegistry()
+    cfg = SimpleNamespace(raw={"texts": {"enabled": True}, "remote": {"enabled": True}})
+    texts.register(reg, cfg)
+    assert isinstance(reg.texts, texts.Texts) and "read_texts" in reg.names()
+    assert reg.texts.read_texts().startswith("NOT AVAILABLE")

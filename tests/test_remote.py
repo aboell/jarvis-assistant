@@ -708,3 +708,33 @@ def test_map_tiles_for_the_phone():
         assert len(tt.asked) == 3
     finally:
         explore.MAPS.tt = old
+
+
+def test_texts_from_the_phone_app(tmp_path):
+    from jarvis.tools import texts
+
+    port = free_port()
+    srv, fake = start(["127.0.0.0/8"], port)
+    assert call(port, "/v1/texts", {"messages": []})[0] == 403                 # texts off: refused
+    assert call(port, "/v1/texts/state")[1]["enabled"] is False
+    store = texts.PhoneStore(tmp_path / "texts.db")
+    srv.ctl.agent.tools.texts = texts.Texts(None, store)
+    seen = []
+    texts.LISTENERS.append(seen.append)
+    at = int(time.time() * 1000) - 60000
+    st, out = call(port, "/v1/texts", {"messages": [
+        {"id": "sms:1", "at_ms": at, "sent": False, "number": "+12175550101", "name": "Alex", "text": "Hi"},
+        {"id": "bad"}]})
+    assert st == 200 and out["ok"] and out["stored"] == 1 and out["skipped"] == 1 and out["latest_ms"] == at
+    assert seen == [{"type": "texts"}]
+    st, state = call(port, "/v1/texts/state")
+    assert state["enabled"] and state["count"] == 1 and state["latest_ms"] == at and state["source"] == "phone"
+    assert state["keep_days"] == 30
+    assert call(port, "/v1/texts", {"nope": 1})[0] == 400
+    assert call(port, "/v1/texts", {"messages": [{}] * 1001})[0] == 413
+    assert call(port, "/v1/texts", {"messages": []}, key="wrong" * 8)[0] == 401
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/texts", method="DELETE",
+                                 headers={"Authorization": "Bearer " + "k" * 40})
+    with urllib.request.urlopen(req, timeout=10) as r:
+        assert json.loads(r.read()) == {"ok": True}
+    assert not store.path.exists() and call(port, "/v1/texts/state")[1]["count"] == 0
