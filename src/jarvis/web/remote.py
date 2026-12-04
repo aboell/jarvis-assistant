@@ -27,6 +27,11 @@ Endpoints (JSON):
                  confirm  {"question", "expires_in", "yes", "no"}: the reply is a read-back waiting for a
                           yes/no (email, download, calendar); send "yes" or "no" as the next /v1/ask
   GET  /v1/map/<id>.png?w=640&h=400&theme=dark|light  -> image/png (map + live traffic + markers)
+  GET  /v1/tile/<kind>/<z>/<x>/<y>.png?theme=dark|light
+                                      -> image/png: one 256-px slippy-map tile from TomTom (cached on the PC),
+                                         kind "base" (streets) or "traffic" (flow overlay), z 0-22 for the
+                                         phone's own route map. Cache-Control max-age 86400 (base) / 60
+                                         (traffic). 400 bad kind/z/x/y, 501 no TomTom key, 502 TomTom failed.
   GET  /v1/radar/<id>.png?w=&h=&theme=dark|light[&lat=&lon=&heading=]
                                       -> image/jpeg: weather radar (tools/radar.py), redrawn on every request
                                          (the same URL is always the latest radar). The reply's "map" for it has
@@ -198,6 +203,7 @@ class RemoteServer:
             web.get("/api/mobile/home/camera", self.home_camera),
             web.get("/v1/map/{id}.png", self.map_png),
             web.get("/v1/radar/{id}.png", self.radar_png),
+            web.get("/v1/tile/{kind}/{z}/{x}/{y}.png", self.tile_png),
             web.get("/api/mobile/map/{id}.png", self.map_png),
             web.post("/api/mobile/transcribe", self.transcribe),
             web.post("/api/mobile/stt", self.transcribe),
@@ -731,6 +737,29 @@ class RemoteServer:
         if png is None:
             return web.json_response({"error": "no such map (they're kept for the last 30)"}, status=404)
         return web.Response(body=png, content_type="image/png", headers={"Cache-Control": "private, max-age=600"})
+
+    async def tile_png(self, request):
+        """One TomTom map tile for the phone's route map (explore.TomTom.tile, cached on the PC)."""
+        from ..tools.explore import MAPS
+
+        kind = request.match_info["kind"]
+        try:
+            z, x, y = (int(request.match_info[k]) for k in ("z", "x", "y"))
+        except ValueError:
+            z = x = y = -1
+        if kind not in ("base", "traffic") or not 0 <= z <= 22 or not (0 <= x < 2 ** z and 0 <= y < 2 ** z):
+            return web.json_response({"error": "bad tile: kind is base or traffic, z 0-22, x and y 0..2^z-1"},
+                                     status=400)
+        tt = MAPS.tt
+        if tt is None:
+            return web.json_response({"error": "Map tiles need a TomTom key ([remote.route] tomtom_key)."},
+                                     status=501)
+        dark = request.query.get("theme", "dark").lower() != "light"
+        png = await asyncio.to_thread(tt.tile, kind, z, x, y, dark)
+        if not png:
+            return web.json_response({"error": "TomTom didn't return the tile"}, status=502)
+        age = 86400 if kind == "base" else 60
+        return web.Response(body=png, content_type="image/png", headers={"Cache-Control": f"private, max-age={age}"})
 
     async def radar_png(self, request):
         """A radar view show_radar made, drawn now (tools/radar.py). The car's position isn't logged."""

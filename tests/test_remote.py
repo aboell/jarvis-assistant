@@ -670,3 +670,41 @@ def test_listens_on_several_addresses_and_a_missing_one_waits():
             assert r.status == 200
     one = RemoteServer(None, None, None, {"host": "127.0.0.1", "allow": ["127.0.0.0/8"], "key": "k" * 40})
     assert one.hosts == ["127.0.0.1"]                                   # a single address still works
+
+
+def test_map_tiles_for_the_phone():
+    from jarvis.tools import explore
+
+    class FakeTT:
+        def __init__(self):
+            self.asked = []
+
+        def tile(self, kind, z, x, y, dark):
+            self.asked.append((kind, z, x, y, dark))
+            return None if x == 7 else b"\x89PNG fake"
+
+    port = free_port()
+    srv, fake = start(["127.0.0.0/8"], port)
+    old = explore.MAPS.tt
+    try:
+        explore.MAPS.tt = None
+        assert call(port, "/v1/tile/base/12/1000/1500.png")[0] == 501
+        tt = explore.MAPS.tt = FakeTT()
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/tile/base/12/1000/1500.png?theme=light",
+                                     headers={"Authorization": "Bearer " + "k" * 40})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            assert r.status == 200 and r.headers["Content-Type"] == "image/png"
+            assert r.headers["Cache-Control"] == "private, max-age=86400" and r.read() == b"\x89PNG fake"
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/tile/traffic/3/2/5.png",
+                                     headers={"Authorization": "Bearer " + "k" * 40})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            assert r.headers["Cache-Control"] == "private, max-age=60"
+        assert tt.asked == [("base", 12, 1000, 1500, False), ("traffic", 3, 2, 5, True)]
+        for bad in ("/v1/tile/sat/3/1/1.png", "/v1/tile/base/23/1/1.png", "/v1/tile/base/3/8/1.png",
+                    "/v1/tile/base/3/1/-1.png", "/v1/tile/base/x/1/1.png"):
+            assert call(port, bad)[0] == 400, bad
+        assert call(port, "/v1/tile/base/3/7/1.png")[0] == 502             # TomTom failed
+        assert call(port, "/v1/tile/base/3/1/1.png", key="wrong" * 8)[0] == 401
+        assert len(tt.asked) == 3
+    finally:
+        explore.MAPS.tt = old

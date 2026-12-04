@@ -188,7 +188,7 @@ class TomTom:
             return None
         with self._tile_lock:
             self._tiles[k] = data
-            while len(self._tiles) > 400:
+            while len(self._tiles) > 1500:          # ~25 MB; the phone's route map pulls z 11-18 tiles
                 self._tiles.popitem(last=False)
         return data
 
