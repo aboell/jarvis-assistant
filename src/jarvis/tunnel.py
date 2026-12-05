@@ -133,6 +133,31 @@ def reachable(target: str, default_port: int = 22, timeout: float = 3.0) -> bool
     return port_open(int(port) if port else default_port, host or target, timeout)
 
 
+VPN_ADAPTER_HINTS = ("wireguard", "wintun", "tailscale", "zerotier", "utun", "tun", "tap", "wg", "vpn")
+
+
+def network_fingerprint(ignore: tuple[str, ...] = ()) -> frozenset:
+    """The computer's own network addresses (adapters that are up; not loopback, link-local or VPN adapters).
+    It changes when a laptop moves to another network, which is when a VPN set up by host name may be stuck
+    on the address it looked up on the old one."""
+    try:
+        import psutil
+
+        stats, addrs = psutil.net_if_stats(), psutil.net_if_addrs()
+    except Exception:  # noqa: BLE001
+        return frozenset()
+    skip = tuple(h.lower() for h in (*VPN_ADAPTER_HINTS, *ignore) if h)
+    out = set()
+    for name, lst in addrs.items():
+        st = stats.get(name)
+        if st is None or not st.isup or any(h in name.lower() for h in skip):
+            continue
+        for a in lst:
+            if a.family == socket.AF_INET and not a.address.startswith(("127.", "169.254.")):
+                out.add((name, a.address))
+    return frozenset(out)
+
+
 class LinkWatch:
     """Watches the way to the model server and mends the link that broke ([llm.tunnel], [llm.vpn]).
 
@@ -143,9 +168,17 @@ class LinkWatch:
       * no internet                                    -> wait
       * the path is fine but nothing answers through ssh -> reconnect ssh (at most every 5 minutes)
       * otherwise the server itself is down            -> say so (`note`, shown in the HUD)
+
+    After a network change (a laptop moving between networks) or waking from sleep it looks closely for
+    SETTLE_S: a check every SETTLE_INTERVAL seconds, and the VPN restarted on the first failed check rather
+    than after `fail_checks`, once per change even past the hourly limit. A WireGuard tunnel set up by host
+    name keeps the address it looked up (an inside one at home, the public one elsewhere) and just goes
+    quiet on the other network; restarting it looks the name up again.
     """
 
     KICK_EVERY = 300.0
+    SETTLE_S = 300.0
+    SETTLE_INTERVAL = 10.0
 
     def __init__(self, base_url: str, tunnel: SSHTunnel | None = None, vpn: dict | None = None,
                  interval: float = 30.0):
@@ -159,6 +192,13 @@ class LinkWatch:
         self.fail_checks = max(1, int(vpn.get("fail_checks", 3)))
         self.max_per_hour = max(0, int(vpn.get("max_restarts_per_hour", 3)))
         self.interval = max(5.0, float(vpn.get("interval_s", interval)))
+        self.watch_network = bool(vpn.get("watch_network", True))
+        adapter = vpn.get("adapter") or ()
+        self.ignore_adapters = (adapter,) if isinstance(adapter, str) else tuple(str(a) for a in adapter)
+        self.net: frozenset | None = None   # the network addresses last seen
+        self.last_check = 0.0
+        self.settle_until = 0.0
+        self.change_restart = False         # one restart owed to a network change, outside the hourly limit
         self.note = ""                  # what's wrong right now, for the HUD ("" = nothing)
         self.state = "ok"
         self.vpn_fails = self.ai_fails = 0
@@ -179,6 +219,9 @@ class LinkWatch:
     def _reach(self, target: str, default_port: int) -> bool:
         return reachable(target, default_port)
 
+    def _network(self) -> frozenset:
+        return network_fingerprint(self.ignore_adapters)
+
     def _run(self, cmd) -> tuple[int, str]:
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         r = subprocess.run(cmd, shell=isinstance(cmd, str), capture_output=True, text=True, timeout=90,
@@ -197,6 +240,7 @@ class LinkWatch:
     def check(self) -> str:
         """One round; returns the state (ok, tunnel, internet, vpn_down, vpn_restart, kick, server_down)."""
         now = time.time()
+        self._watch_network(now)
         if self._server_ok():
             self.vpn_fails = self.ai_fails = 0
             return self._set("ok", "")
@@ -211,8 +255,10 @@ class LinkWatch:
                 return self._set("internet", "No internet connection")
             else:
                 self.vpn_fails += 1
-                if self.vpn_fails < self.fail_checks:
-                    return self._set("vpn_down", f"VPN not answering ({self.vpn_fails} of {self.fail_checks} checks)")
+                # just moved networks: the first restart without waiting; after it, give it time to come up
+                need = 1 if self.change_restart and self.settling(now) else self.fail_checks
+                if self.vpn_fails < need:
+                    return self._set("vpn_down", f"VPN not answering ({self.vpn_fails} of {need} checks)")
                 return self._restart_vpn(now)
         if (self.tunnel is not None and self.ai_fails >= self.fail_checks
                 and now - self.last_kick >= self.KICK_EVERY and self.tunnel.kick()):
@@ -220,15 +266,46 @@ class LinkWatch:
             return self._set("kick", "Reconnecting the SSH tunnel")
         return self._set("server_down", "The AI server isn't answering")
 
+    def settling(self, now: float | None = None) -> bool:
+        """Just after a network change or a wake from sleep."""
+        return (now or time.time()) < self.settle_until
+
+    def _watch_network(self, now: float) -> None:
+        """Notice a move to another network (the computer's addresses changed) or a wake from sleep (a long
+        gap between checks), and look closely for a while."""
+        gap = now - self.last_check if self.last_check else 0.0
+        self.last_check = now
+        if not self.watch_network:
+            return
+        fp = self._network()
+        if self.net is None:
+            self.net = fp
+            return
+        woke = gap > max(120.0, 3 * self.interval)
+        moved = fp != self.net
+        self.net = fp
+        if not (moved or woke):
+            return
+        if moved and not woke and self.restarts and now - self.restarts[-1] < 90:
+            return                              # our own VPN restart took its adapter down and up again
+        log.warning("AI link: %s; checking the VPN every %g s for %g minutes", "woke from sleep" if woke
+                    else "the network changed", self.SETTLE_INTERVAL, self.SETTLE_S / 60)
+        self.settle_until = now + self.SETTLE_S
+        self.change_restart = True
+        self.vpn_fails = 0
+
     def _restart_vpn(self, now: float) -> str:
         self.vpn_fails = 0                      # the next try waits another fail_checks rounds
         if not self.restart:
             return self._set("vpn_down", "VPN is down (no [llm.vpn] restart_command to fix it)")
         self.restarts = [t for t in self.restarts if now - t < 3600]
-        if len(self.restarts) >= self.max_per_hour:
+        if self.change_restart and self.settling(now):
+            self.change_restart = False         # the network changed: this one doesn't count against the hour
+        elif len(self.restarts) >= self.max_per_hour:
             return self._set("vpn_down", f"VPN is down; already restarted it {len(self.restarts)} times this hour")
         self.restarts.append(now)
-        self._set("vpn_restart", "VPN is down; restarting it")
+        self._set("vpn_restart", "The network changed and the VPN stopped answering; restarting it"
+                  if self.settling(now) else "VPN is down; restarting it")
         try:
             rc, out = self._run(self.restart)
         except Exception as e:  # noqa: BLE001
@@ -246,7 +323,7 @@ class LinkWatch:
             self._thread.start()
 
     def _loop(self) -> None:
-        while not self._stop.wait(self.interval):
+        while not self._stop.wait(self.SETTLE_INTERVAL if self.settling() else self.interval):
             try:
                 self.check()
             except Exception:  # noqa: BLE001

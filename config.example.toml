@@ -70,6 +70,9 @@ ollama_context = 0
 # restart_command = 'schtasks /run /tn "\Jarvis Restart VPN"'
 # fail_checks = 3                     # failed checks in a row before a restart
 # max_restarts_per_hour = 3
+# watch_network = true                # after a move to another network or a wake from sleep: check every 10 s
+#                                     # for 5 minutes and restart on the first failed check (laptops)
+# adapter = "MyTunnel"                # the VPN's own network adapter, if its name doesn't say WireGuard/VPN
 
 # Optional: a second server for when the main one is unreachable or busy, usually Ollama or LM Studio
 # on this PC.
@@ -259,6 +262,7 @@ apps = ["zoom", "teams"]    # matched against the app's name; add e.g. "webex"
 # private. Needs Phone Link set up on this PC.
 enabled = false          # show texts on the HUD and answer "any new texts?"
 announce = false         # also say new ones out loud (Speak switch, quiet hours and focus still apply)
+show = "24h"             # how far back the HUD panel (and "any texts?") looks: "12h", "3d", "1d12h"... up to "30d"
 
 [productivity]
 # Morning briefing ("brief me this morning") and wrap-up ("wrap up my day"), focus mode and VIPs,

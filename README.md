@@ -105,6 +105,15 @@ internet still works, 3 checks running, it runs `restart_command` (at most 3 tim
 waits. The VPN fine but the server not answering: it says so. What's wrong shows on the AI server's entry in
 the HUD's backend list (hover it) and in `jarvis.log`.
 
+On a laptop, a WireGuard tunnel whose endpoint is a host name breaks when the laptop changes networks: the
+name was looked up once, so at home it holds the inside (RFC 1918) address and elsewhere the public one, and
+on the other network it just goes quiet (WireGuard only shows that the last handshake was long ago).
+Restarting the tunnel looks the name up again. So Jarvis watches the computer's own network addresses: when
+they change, or it wakes from sleep, it checks every 10 s for 5 minutes and restarts the VPN on the first
+failed check instead of after 3 (that one restart doesn't count against the hourly limit).
+`watch_network = false` turns this off; VPN adapters (WireGuard, Tailscale, names with "vpn"...) are left
+out of the comparison, and `adapter = "<name>"` adds one whose name doesn't show it.
+
 Restarting a VPN needs admin rights, which Jarvis doesn't have. On Windows, once, in an **admin** PowerShell,
 make a scheduled task that restarts the VPN's service, and let your account start it (for WireGuard the
 service is `WireGuardTunnel$<tunnel name>`; `Get-Service WireGuardTunnel*` lists them):
@@ -618,7 +627,8 @@ settings start off: `[texts] enabled = true` shows them, and `announce = true` a
 With Microsoft Phone Link linked to the phone, Jarvis reads the texts
 Phone Link syncs (recent SMS and MMS; not RCS chat messages), with names from the phone's contacts:
 "any new texts?", "what did Alex text me?", "read my texts from yesterday". The HUD's **TEXT
-MESSAGES** panel, under FOCUS · VIP, lists the last 24 hours. New texts are announced ("Text from
+MESSAGES** panel, under FOCUS · VIP, lists the last 24 hours; `show = "3d"` (or `"12h"`, up to `"30d"`)
+changes how far back the panel and "any new texts?" look. New texts are announced ("Text from
 Alex: ..."); a sender not in your contacts is only "a text from a number not in your contacts".
 Announcements follow the Speak switch, the `[email]` quiet hours and focus mode (VIPs by name come
 through). Jarvis never sends a text, and never logs a message's words.

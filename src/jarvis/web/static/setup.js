@@ -11,7 +11,9 @@
   const A = { name: J.name || "Jarvis", address: "", location: "", units: "imperial", ai: "local", server: "lmstudio",
     url: "http://localhost:1234/v1", model: "", ssh_host: "", local_port: 11435, remote_port: 11434, claude: false,
     vpn: false, vpn_host: "", vpn_restart: "",
-    input_device: "", output_device: "", texts_show: false, texts_announce: false };
+    input_device: "", output_device: "", texts_show: false, texts_announce: false, texts_span: "24h" };
+  const SPANS = [["12h", "12 hours"], ["24h", "24 hours"], ["2d", "2 days"], ["3d", "3 days"], ["7d", "a week"],
+    ["14d", "2 weeks"], ["30d", "30 days"]];
   let models = [], tested = null;
 
   const STEPS = [
@@ -111,6 +113,10 @@
           : "Phone Link isn't set up on this PC. You can turn this on later in SETTINGS once it is."}</p>
         ${check("texts_show", "Show my texts", "On the HUD, and when you ask \"any new texts?\".")}
         ${check("texts_announce", "Say new texts out loud", "Anyone nearby will hear them. Speak off, quiet hours and focus mode still apply.", !A.texts_show)}
+        ${A.texts_show ? field("How far back to show", `<select class="cfg-in" data-k="texts_span">${
+          (SPANS.some(([v]) => v === A.texts_span) ? SPANS : [[A.texts_span, A.texts_span], ...SPANS]).map(([v, l]) =>
+            `<option value="${esc(v)}" ${v === A.texts_span ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`,
+          "The HUD's TEXT MESSAGES panel and \"any new texts?\". Texts are kept 30 days at most.") : ""}
       </div>`;
   }
 
@@ -123,7 +129,8 @@
       <li>AI: ${esc(aiText)}${A.model && A.ai !== "claude" && A.ai !== "chatgpt" ? `, model <b>${esc(A.model)}</b>` : ""}</li>
       ${A.vpn && (A.ai === "network" || A.ai === "ssh") ? `<li>VPN: checked through <b>${esc(A.vpn_host)}</b>; ${A.vpn_restart ? "restarted when it drops" : "reported when it drops (no restart command)"}</li>` : ""}
       <li>Microphone: ${esc(A.input_device || "Windows default")}; speaker: ${esc(A.output_device || "Windows default")}</li>
-      <li>Texts: ${A.texts_show ? (A.texts_announce ? "shown and read out" : "shown, not read out") : "off"}</li></ul>`;
+      <li>Texts: ${A.texts_show ? (A.texts_announce ? "shown and read out" : "shown, not read out") +
+        `, the last ${esc((SPANS.find(([v]) => v === A.texts_span) || [0, A.texts_span])[1])}` : "off"}</li></ul>`;
   }
 
   // ---------------------------------------------------------------- flow
@@ -243,6 +250,7 @@
     try { info = await J.api("/api/setup"); } catch (e) { return; }
     step = 0; saved = null; tested = null; models = [];
     if (info.servers?.ollama && !info.servers?.lmstudio) { A.server = "ollama"; A.url = "http://localhost:11434/v1"; }
+    if (info.texts_span) A.texts_span = info.texts_span;
     if (info.vpn?.check_host) { A.vpn = true; A.vpn_host = info.vpn.check_host; A.vpn_restart = info.vpn.restart_command || ""; }
     veil.hidden = false; render();
   }

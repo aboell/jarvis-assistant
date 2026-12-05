@@ -59,7 +59,20 @@ def test_texts_announce_needs_show(cfg):
     sw.save(answers(texts_show=False, texts_announce=True))
     assert tomllib.loads(cfg.read_text(encoding="utf-8"))["texts"] == {"enabled": False, "announce": False}
     sw.save(answers(texts_show=True, texts_announce=True))
-    assert tomllib.loads(cfg.read_text(encoding="utf-8"))["texts"] == {"enabled": True, "announce": True}
+    assert tomllib.loads(cfg.read_text(encoding="utf-8"))["texts"] == {"enabled": True, "announce": True,
+                                                                       "show": "24h"}
+
+
+def test_texts_span(cfg, monkeypatch):
+    sw.save(answers(texts_show=True, texts_span="3d"))
+    d = tomllib.loads(cfg.read_text(encoding="utf-8"))
+    assert d["texts"]["show"] == "3d"
+    monkeypatch.setattr(sw, "DEFAULT_CONFIG", cfg)
+    assert sw._current_texts_span() == "3d"                           # the wizard starts from it next time
+    sw.save(answers(texts_show=False))                                # texts off: the span is left alone
+    assert tomllib.loads(cfg.read_text(encoding="utf-8"))["texts"]["show"] == "3d"
+    with pytest.raises(ConfigError):
+        sw.save(answers(texts_show=True, texts_span="a week"))
 
 
 def test_ssh_and_claude_choices(cfg):

@@ -795,13 +795,15 @@ class WebServer:
         return {"items": vips.snapshot(), "focus": focus.state() if focus else None}
 
     async def texts_get(self, request):
-        """The last 24 hours of texts for the HUD's TEXT MESSAGES panel (Phone Link, read-only)."""
+        """The texts of the last [texts] show (24 hours unless set) for the HUD's TEXT MESSAGES panel."""
+        from ..tools.texts import span_tag, span_words
         link = getattr(self._reg(), "texts", None)
         if link is None:
             return web.json_response({"available": False, "pending": self._reg() is None, "items": []})
-        items = await asyncio.to_thread(link.recent, 24)
+        items = await asyncio.to_thread(link.recent)
         ok = await asyncio.to_thread(link.available)
-        return web.json_response({"available": ok, "items": items, "note": "" if ok else link.note()})
+        return web.json_response({"available": ok, "items": items, "note": "" if ok else link.note(),
+                                  "span": span_words(link.show_hours), "tag": span_tag(link.show_hours)})
 
     async def vips_get(self, request):
         return web.json_response(self._vip_state())

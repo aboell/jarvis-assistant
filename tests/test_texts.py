@@ -217,3 +217,26 @@ def test_registered_for_the_phone_app_without_phone_link(tmp_path):
     texts.register(reg, cfg)
     assert isinstance(reg.texts, texts.Texts) and "read_texts" in reg.names()
     assert reg.texts.read_texts().startswith("NOT AVAILABLE")
+
+
+def test_show_setting_sets_how_far_back(tmp_path):
+    assert texts.show_hours(None) == 24 and texts.show_hours("") == 24
+    assert texts.show_hours("12h") == 12 and texts.show_hours("3d") == 72 and texts.show_hours("1d12h") == 36
+    assert texts.show_hours("2 D") == 48 and texts.show_hours(6) == 6 and texts.show_hours("8") == 8
+    assert texts.show_hours("90d") == 30 * 24 and texts.show_hours("0h") == 1          # clamped
+    assert texts.show_hours("a week") == 24 and texts.show_hours(True) == 24           # unreadable: default
+    assert texts.span_words(24) == "24 hours" and texts.span_words(72) == "3 days" and texts.span_words(1) == "hour"
+    assert texts.span_tag(24) == "24H" and texts.span_tag(72) == "3D" and texts.span_tag(36) == "36H"
+    store = texts.PhoneStore(tmp_path / "texts.db")
+    store.add([_sent(0), _sent(1, at_ms=int((NOW - 2 * 86400) * 1000))])
+    t = texts.Texts(None, store)
+    assert [m["id"] for m in t.recent()] == ["psms:0"]                 # 24 hours by default
+    assert "the last 24 hours" in t.read_texts()
+    t.show_hours = 72
+    assert [m["id"] for m in t.recent()] == ["psms:0", "psms:1"]
+    out = t.read_texts()
+    assert "the last 3 days" in out and "Message 1" in out
+    assert "Message 1" not in t.read_texts(hours=24)                  # asking for a span still wins
+    reg = ToolRegistry()
+    texts.register(reg, SimpleNamespace(raw={"texts": {"enabled": True, "show": "2d"}, "remote": {"enabled": True}}))
+    assert reg.texts.show_hours == 48

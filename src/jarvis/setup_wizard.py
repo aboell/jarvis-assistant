@@ -7,6 +7,7 @@ keeps its comments and everything the wizard didn't ask about.
 from __future__ import annotations
 
 import logging
+import re
 import shutil
 import time
 from urllib.parse import urlparse
@@ -57,7 +58,18 @@ def status() -> dict:
         servers = dict(zip(KNOWN_SERVERS, pool.map(found, KNOWN_SERVERS.values())))
     return {"configured": DEFAULT_CONFIG.exists(), "phone_link": phone_link,
             "claude_cli": shutil.which("claude") is not None, "codex_cli": _codex_found(),
-            "servers": servers, "vpn": _current_vpn(), **_audio_devices()}
+            "servers": servers, "vpn": _current_vpn(), "texts_span": _current_texts_span(), **_audio_devices()}
+
+
+def _current_texts_span() -> str:
+    """[texts] show as config.toml has it now ("" when unset), so the wizard starts from it."""
+    import tomllib
+
+    try:
+        v = tomllib.loads(DEFAULT_CONFIG.read_text(encoding="utf-8")).get("texts", {}).get("show", "")
+    except Exception:  # noqa: BLE001
+        return ""
+    return str(v) if isinstance(v, (str, int, float)) and not isinstance(v, bool) else ""
 
 
 def _current_vpn() -> dict:
@@ -202,6 +214,11 @@ def save(ans: dict) -> dict:
         "texts.enabled": bool(ans.get("texts_show")),
         "texts.announce": bool(ans.get("texts_show")) and bool(ans.get("texts_announce")),
     }
+    if ans.get("texts_show"):                  # [texts] show: how far back the HUD panel and "any texts?" look
+        span = s("texts_span", "24h").lower().replace(" ", "") or "24h"
+        if not re.fullmatch(r"(\d+d)?(\d+h)?", span) or span == "":
+            raise ConfigError('How far back to show texts: something like "12h" or "3d".')
+        ch["texts.show"] = span
     ai = s("ai")
     if ai in ("local", "network"):
         ch["llm.base_url"] = _check_url(s("url"))

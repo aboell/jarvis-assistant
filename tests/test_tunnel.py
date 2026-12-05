@@ -37,7 +37,8 @@ class FakeTunnel(tunnel.SSHTunnel):
 def make_watch(monkeypatch, *, server=False, vpn_up=True, internet=True, vpn=None, tun=None):
     w = tunnel.LinkWatch("http://127.0.0.1:11435/v1", tun, vpn if vpn is not None else
                          {"check_host": "jump.vpn.example", "restart_command": ["restart-vpn"]})
-    w.probe = {"server": server, "vpn": vpn_up, "internet": internet}
+    w.probe = {"server": server, "vpn": vpn_up, "internet": internet, "net": frozenset({("Wi-Fi", "192.168.1.20")})}
+    w._network = lambda: w.probe["net"]
     w.ran = []
     w._server_ok = lambda: w.probe["server"]
     w._reach = lambda target, port: w.probe["vpn" if target.startswith("jump") else "internet"]
@@ -144,3 +145,61 @@ def test_watch_only_starts_for_a_tunnel_or_vpn(monkeypatch):
     cli.start_watch(SimpleNamespace(llm=SimpleNamespace(base_url="http://10.0.0.5:11434/v1",
                                                         vpn={"check_host": "jump.vpn.example"})))
     assert tunnel.WATCH is not None and started == [tunnel.WATCH]
+
+
+def test_moving_networks_restarts_the_vpn_at_once(monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(tunnel.time, "time", lambda: clock[0])
+    w = make_watch(monkeypatch, server=True)
+    assert w.check() == "ok" and not w.settling()
+    clock[0] += 30
+    w.probe.update(net=frozenset({("Wi-Fi", "10.0.0.5")}), server=False, vpn=False)   # another network
+    assert w.check() == "vpn_restart" and w.ran == [["restart-vpn"]]                 # no 3-check wait
+    assert w.settling() and "network changed" in w.note
+    clock[0] += 10
+    w.probe["net"] = frozenset({("Wi-Fi", "10.0.0.5"), ("MyTunnel", "10.9.0.2")})    # our restart: not a move
+    assert w.check() == "vpn_down" and w.ran == [["restart-vpn"]]                    # given time to come up
+    w.restarts = [clock[0] - 100] * 3                                                 # hourly limit used up...
+    clock[0] += 30
+    w.probe["net"] = frozenset({("Wi-Fi", "192.168.1.20")})                          # ...back home: still one
+    n = len(w.ran)
+    w.check()
+    assert len(w.ran) == n + 1
+    w.probe.update(server=True, vpn=True)
+    clock[0] += 10
+    assert w.check() == "ok"
+    clock[0] += 400
+    assert not w.settling()
+
+
+def test_waking_from_sleep_checks_closely(monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(tunnel.time, "time", lambda: clock[0])
+    w = make_watch(monkeypatch, server=True)
+    w.check()
+    clock[0] += 3600                                                                  # asleep an hour
+    w.probe.update(server=False, vpn=False)
+    assert w.check() == "vpn_restart" and len(w.ran) == 1
+
+
+def test_no_network_watch_when_turned_off(monkeypatch):
+    w = make_watch(monkeypatch, vpn_up=False, vpn={"check_host": "jump.vpn.example", "restart_command": ["restart-vpn"],
+                                     "watch_network": False})
+    w.check()
+    w.probe["net"] = frozenset({("Wi-Fi", "10.0.0.5")})
+    assert w.check() == "vpn_down" and not w.settling() and w.ran == []
+
+
+def test_network_fingerprint_skips_vpn_and_loopback(monkeypatch):
+    import socket
+    from types import SimpleNamespace as NS
+
+    import psutil
+    addr = lambda ip: NS(family=socket.AF_INET, address=ip)          # noqa: E731
+    monkeypatch.setattr(psutil, "net_if_addrs", lambda: {
+        "Wi-Fi": [addr("192.168.1.20")], "Loopback": [addr("127.0.0.1")], "WireGuard Tunnel": [addr("10.9.0.2")],
+        "MyTunnel": [addr("10.9.0.3")], "Ethernet": [addr("169.254.3.3")], "Down": [addr("10.1.1.1")]})
+    monkeypatch.setattr(psutil, "net_if_stats", lambda: {n: NS(isup=n != "Down") for n in
+                                                         ("Wi-Fi", "Loopback", "WireGuard Tunnel", "MyTunnel",
+                                                          "Ethernet", "Down")})
+    assert tunnel.network_fingerprint(("MyTunnel",)) == {("Wi-Fi", "192.168.1.20")}

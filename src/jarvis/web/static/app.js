@@ -683,7 +683,7 @@
   }));
   setInterval(renderFocus, 30000);
 
-  // ------------------------------------------------------------------ text messages (Phone Link, last 24 hours)
+  // ------------------------------------------------------------------ text messages (the last [texts] show)
   let texts = { items: [], available: true, pending: true };
   function textTime(iso) {
     const d = new Date(iso), now = new Date();
@@ -707,19 +707,20 @@
   function renderTexts() {
     const items = texts.items || [];
     document.querySelectorAll("#texts-seg button").forEach((b) => b.classList.toggle("on", b.dataset.view === textsView));
+    const tag = texts.tag || "24H";
     if (!texts.available) {
-      $("texts-count").textContent = "24H";
+      $("texts-count").textContent = tag;
       $("texts-list").innerHTML = texts.pending ? `<div class="empty">Loading…</div>`
         : `<div class="empty">${esc(texts.note || "Phone Link isn't set up on this PC, so texts can't be shown.")}</div>`;
       return;
     }
     if (!items.length) {
-      $("texts-count").textContent = "24H";
-      $("texts-list").innerHTML = `<div class="empty">No texts in the last 24 hours.</div>`;
+      $("texts-count").textContent = tag;
+      $("texts-list").innerHTML = `<div class="empty">No texts in the last ${esc(texts.span || "24 hours")}.</div>`;
       return;
     }
     if (textsView === "time") {
-      $("texts-count").textContent = `${items.length} · 24H`;
+      $("texts-count").textContent = `${items.length} · ${tag}`;
       $("texts-list").innerHTML = items.map((m) => textRow(m, false)).join("");
       return;
     }

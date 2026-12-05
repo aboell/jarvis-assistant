@@ -98,6 +98,43 @@ def _publish(ev: dict) -> None:
             log.exception("texts listener failed")
 
 
+def show_hours(value, default: float = 24) -> float:
+    """[texts] show: how far back the HUD panel and read_texts look. "12h", "3d", "1d12h" or a bare number of
+    hours; between 1 hour and KEEP_DAYS days. Anything unreadable gives the default (with a warning)."""
+    if value is None or value == "":
+        return default
+    if isinstance(value, bool):
+        log.warning("[texts] show = %r isn't a time span; using %g hours", value, default)
+        return default
+    if isinstance(value, (int, float)):
+        hours = float(value)
+    else:
+        s = str(value).strip().lower().replace(" ", "")
+        parts = re.findall(r"(\d+(?:\.\d+)?)(d|h)", s)
+        if re.fullmatch(r"\d+(?:\.\d+)?", s):
+            hours = float(s)
+        elif parts and "".join(n + u for n, u in parts) == s:
+            hours = sum(float(n) * (24 if u == "d" else 1) for n, u in parts)
+        else:
+            log.warning("[texts] show = %r isn't a time span like \"24h\" or \"3d\"; using %g hours", value, default)
+            return default
+    return max(1.0, min(hours, KEEP_DAYS * 24.0))
+
+
+def span_words(hours: float) -> str:
+    """24 -> "24 hours", 72 -> "3 days", 1 -> "hour" (as in "the last ...")."""
+    if hours >= 48 and hours % 24 == 0:
+        return f"{int(hours // 24)} days"
+    if hours < 2:
+        return "hour"
+    return f"{hours:g} hours"
+
+
+def span_tag(hours: float) -> str:
+    """The panel's tag: 24 -> "24H", 72 -> "3D"."""
+    return f"{int(hours // 24)}D" if hours >= 48 and hours % 24 == 0 else f"{hours:g}H"
+
+
 def when_text(t: float, now: float | None = None) -> str:
     d, n = datetime.fromtimestamp(t), datetime.fromtimestamp(now or time.time())
     clock = d.strftime("%I:%M %p").lstrip("0")
@@ -111,6 +148,8 @@ def when_text(t: float, now: float | None = None) -> str:
 class TextSource:
     """read_texts (the tool) and recent (the HUD) over messages(since, limit)."""
 
+    show_hours: float = 24.0          # [texts] show: the HUD panel's span and read_texts' default
+
     def available(self) -> bool:
         raise NotImplementedError
 
@@ -123,14 +162,14 @@ class TextSource:
                 "the phone app, or link the phone in Phone Link.")
 
     # ---- the tool
-    def read_texts(self, who: str = "", hours: float = 24, count: int = 10, **_) -> str:
+    def read_texts(self, who: str = "", hours: float | None = None, count: int = 10, **_) -> str:
         if not self.available():
             return "NOT AVAILABLE: " + self.note()
         try:
-            hours = max(0.5, min(float(hours or 24), 24 * 30))
+            hours = max(0.5, min(float(hours or self.show_hours), 24 * KEEP_DAYS))
             count = max(1, min(int(count or 10), 30))
         except (TypeError, ValueError):
-            hours, count = 24, 10
+            hours, count = self.show_hours, 10
         try:
             msgs = self.messages(time.time() - hours * 3600, limit=500)
         except TextsUnavailable as e:
@@ -144,7 +183,7 @@ class TextSource:
             words = set(w.split())
             msgs = [m for m in msgs if (digits and len(digits) >= 4 and digits in re.sub(r"\D", "", m["number"]))
                     or words <= set(re.sub(r"[^\w\s]", " ", m["who"].lower()).split())]
-        span = f"the last {round(hours)} hours" if hours >= 2 else "the last hour"
+        span = "the last " + span_words(round(hours) if hours >= 2 else hours)
         if not msgs:
             return f"No texts {'with ' + who.strip() + ' ' if w else ''}in {span}."
         lines = []
@@ -160,7 +199,9 @@ class TextSource:
                 "alerts just say what they're about in a few words.")
 
     # ---- the HUD list
-    def recent(self, hours: float = 24, limit: int = 60) -> list[dict]:
+    def recent(self, hours: float | None = None, limit: int | None = None) -> list[dict]:
+        hours = hours or self.show_hours
+        limit = limit or (60 if hours <= 24 else 200)      # a few days of texts: room for more
         try:
             msgs = self.messages(time.time() - hours * 3600, limit=limit)
         except (sqlite3.Error, FileNotFoundError):
@@ -483,13 +524,15 @@ def register(reg: ToolRegistry, cfg) -> None:
     if not (link.available() or phone.available() or remote):     # remote: the phone app can send them
         return
     texts = Texts(link, phone)
+    texts.show_hours = show_hours(conf.get("show"))
     reg.texts = texts
     reg.text_watcher = TextWatcher(texts, conf, quiet_hours=str((cfg.raw.get("email") or {}).get(
         "quiet_hours", "22:00-07:00")), focus=getattr(reg, "focus", None), vips=getattr(reg, "vips", None))
     reg.add("read_texts",
             "The user's text messages (SMS/MMS from their phone, sent by the phone app or via Phone Link; "
             "read-only, you can't send texts): 'any new texts?', 'what did Alex text me?', 'read my last text "
-            "from Mom'. who: a contact name or number, empty for everyone. hours: how far back (default 24). "
+            f"from Mom'. who: a contact name or number, empty for everyone. hours: how far back (default "
+            f"{texts.show_hours:g}). "
             "count: how many (default 10).",
             params({"who": {"type": "string"}, "hours": {"type": "number"}, "count": {"type": "integer"}}),
             texts.read_texts)
