@@ -55,9 +55,10 @@ def test_apply_updates_agent_and_hud():
     ctl.agent = agent
     assert switching.apply(switching.parse("use Claude Opus"), agent, ctl) == "Switching to Claude Opus."
     assert (agent.mode, ctl.mode, agent.claude.model) == ("claude", "claude", "opus")
-    assert switching.apply(switching.parse("switch to this PC"), agent) == "Switching to this PC."
+    here = switching.LABELS["local"]                   # "this PC" on Windows, "this Mac" on a Mac
+    assert switching.apply(switching.parse("switch to this PC"), agent) == f"Switching to {here}."
     assert agent.mode == "local"
-    assert "this PC" in switching.apply(switching.parse("which AI are you using"), agent)
+    assert here in switching.apply(switching.parse("which AI are you using"), agent)
 
 
 def test_claude_disabled():
