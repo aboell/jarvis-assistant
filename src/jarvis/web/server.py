@@ -145,6 +145,7 @@ class WebServer:
             web.post("/api/fs/scan", self.fs_scan),
             web.get("/api/fs/scan/{job}", self.fs_job),
             web.get("/api/fs/preview", self.fs_preview),
+            web.get("/api/fs/list", self.fs_list),
             web.get("/api/fs/image", self.fs_image),
             web.get("/api/fs/clip", self.fs_clip),
             web.get("/api/config", self.config_get),
@@ -206,6 +207,8 @@ class WebServer:
         if lk is None or not lk.active:
             return False
         p = request.path
+        if p == "/api/texts":                # the linked Jarvis's texts, when it shares them ([remote] link_texts)
+            return "texts" in (getattr(lk, "info", None) or {}).get("views", [])
         return (bool(self.LINKED.fullmatch(p)) or (p.startswith("/api/fs/") and lk.fs_source == "link")
                 or (p == "/api/config" and request.method == "GET" and request.query.get("linked") == "1"))
 
@@ -924,6 +927,11 @@ class WebServer:
         except (preview.PreviewError, subprocess.TimeoutExpired) as e:
             log.warning("preview of %s failed: %s", path, e)
             raise web.HTTPUnprocessableEntity(text=f"Couldn't make a preview: {e}")
+
+    async def fs_list(self, request):
+        """A folder's own files and folders (what a map's "N smaller items" stands for)."""
+        return web.json_response(await self._preview_call(
+            lambda p: fs.list_folder(p, size_of=self.fsmap.folder_size), request))
 
     async def fs_preview(self, request):
         return web.json_response(await self._preview_call(preview.describe, request))

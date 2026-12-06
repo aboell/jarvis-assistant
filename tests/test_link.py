@@ -296,3 +296,50 @@ def test_hud_forwards_only_the_linked_views():
         assert not s._linked_call(req(p, "POST")), p
     s.link.active = False
     assert not s._linked_call(req("/api/agenda"))
+
+
+def test_texts_reach_a_linked_device_only_when_shared():
+    port, srv, ctl, hub = start()
+    ctl.agent.tools.texts = object()
+    assert "texts" not in call(port, "/v1/link/hello")[1]["views"]
+    assert call(port, "/v1/link/api/texts")[0] == 403                       # private: off by default
+    assert call(port, "/v1/link/tool", {"name": "read_texts"})[0] == 403
+    names = [t["function"]["name"] for t in call(port, "/v1/link/tools")[1]["tools"]]
+    assert "read_texts" not in names
+
+    port, srv, ctl, hub = start({"link_texts": True})
+    ctl.agent.tools.texts = object()
+    assert "texts" in call(port, "/v1/link/hello")[1]["views"]
+    st, out = call(port, "/v1/link/api/texts")
+    assert st == 200 and out["path"] == "/api/texts"
+    assert call(port, "/v1/link/tool", {"name": "read_texts"})[1]["result"] == "texts"
+    assert call(port, "/v1/link/tool", {"name": "clipboard"})[0] == 403    # the rest stays this PC's
+    got = []
+
+    async def listen():
+        async with aiohttp.ClientSession() as s, s.ws_connect(
+                f"ws://127.0.0.1:{port}/v1/link/events?device=Laptop", headers={"Authorization": f"Bearer {KEY}"}) as ws:
+            await asyncio.sleep(0.3)
+            hub.publish({"type": "texts"})
+            m = await ws.receive(timeout=5)
+            got.append(json.loads(m.data))
+    asyncio.run(listen())
+    assert [e["type"] for e in got] == ["texts"]
+
+
+def test_hud_forwards_texts_when_the_linked_jarvis_shares_them():
+    from jarvis.web.server import WebServer
+
+    s = object.__new__(WebServer)
+    s.link = SimpleNamespace(active=True, fs_source="local", info={"views": ["calendar", "fs"]})
+    req = SimpleNamespace(path="/api/texts", method="GET", query={})
+    assert not s._linked_call(req)                                          # not shared: this PC's own
+    s.link.info["views"].append("texts")
+    assert s._linked_call(req)
+    s.link.active = False
+    assert not s._linked_call(req)
+    lk = link_mod.Link({"url": "http://127.0.0.1:1", "key": KEY})
+    seen = []
+    lk.publish = seen.append
+    lk.on_event({"type": "texts"})
+    assert seen == [{"type": "texts"}]

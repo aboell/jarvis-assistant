@@ -164,7 +164,7 @@
       }
       this.hover = best;
       this.cv.style.cursor = best && (best.n.children || best.n.data.collapsed || best.d === 0 ||
-        (best.n.data.file && !best.n.data.other)) ? "pointer" : "grab";
+        best.n.data.file) ? "pointer" : "grab";
       if (best && this.opts.onHover) this.opts.onHover(best.n, e);
       else if (!best && this.opts.onLeave) this.opts.onLeave();
     }
@@ -179,6 +179,7 @@
       }
       if (h.n.children) this.setFocus(h.n);
       else if (h.n.data.collapsed && this.opts.onOpenCollapsed) this.opts.onOpenCollapsed(h.n);
+      else if (h.n.data.other && this.opts.onOther) this.opts.onOther(h.n);       // "N smaller items": list them
       else if (h.n.data.file && !h.n.data.other && this.opts.onFile) this.opts.onFile(h.n);
     }
 

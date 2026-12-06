@@ -11,6 +11,8 @@ may use only:
     quitting, adding devices or opening things on this PC's screen;
   * this Jarvis's tools, except LOCAL_ONLY_TOOLS (the phone's texts, this PC's own screen, clipboard, apps and
     sensors: the linked device has its own);
+  * with [remote] link_texts = true (off by default: they're private), the phone's texts too: the TEXT
+    MESSAGES panel (GET /api/texts), read_texts, and the "texts" event when new ones arrive;
   * the event stream (LINK_EVENTS).
 
 Endpoints (behind the remote API's key):
@@ -46,7 +48,7 @@ LINK_API = [
     ("GET", r"(agenda|weather|vips|hints)"),
     ("GET", r"home(/camera|/history)?"),
     ("POST", r"home/control"),
-    ("GET", r"fs/(roots|preview|image|clip|file)"),
+    ("GET", r"fs/(roots|preview|image|clip|file|list)"),
     ("POST", r"fs/scan"),
     ("GET", r"fs/scan/[\w-]+"),
     ("GET", r"fm(/[\w-]+)?"),
@@ -54,6 +56,8 @@ LINK_API = [
     ("GET", r"map/[\w-]+\.png"),
 ]
 SETTINGS_API = ("GET", r"config")
+TEXTS_API = ("GET", r"texts")
+TEXTS_TOOL = "read_texts"
 # what a linked device hears and sees as it happens
 LINK_EVENTS = {"announce", "confirm", "confirm_done", "vips", "mail", "reminder", "traffic", "home_show"}
 # tools that act on this PC's own screen, sensors or phone: the linked device uses its own instead
@@ -64,8 +68,8 @@ LOCAL_ONLY_TOOLS = {"read_texts", "texts", "system_status", "clipboard", "open_a
 BUILT_IN_VIEWS = {"chat", "core", "fs", "home", "settings", "time"}
 
 
-def allowed(method: str, path: str, settings_ok: bool) -> bool:
-    rules = LINK_API + ([SETTINGS_API] if settings_ok else [])
+def allowed(method: str, path: str, settings_ok: bool, texts_ok: bool = False) -> bool:
+    rules = LINK_API + ([SETTINGS_API] if settings_ok else []) + ([TEXTS_API] if texts_ok else [])
     return any(method == m and re.fullmatch(p, path) for m, p in rules)
 
 
@@ -103,6 +107,7 @@ class LinkGateway:
     def __init__(self, remote, settings: dict):
         self.remote = remote                      # web.remote.RemoteServer
         self.settings_ok = settings.get("link_settings", True) is not False
+        self.texts_ok = settings.get("link_texts", False) is True     # private: only when turned on
         self.devices: dict[str, dict] = {}        # device name -> {"peer", "since", "seen", "events"}
         self._lock = threading.Lock()
 
@@ -160,6 +165,8 @@ class LinkGateway:
         views = ["calendar", "weather", "fs", "focus"]
         if tools is not None and getattr(tools, "home", None) is not None:
             views.append("home")
+        if self.texts_ok and tools is not None and getattr(tools, "texts", None) is not None:
+            views.append("texts")
         log.warning("linked device %s says hello from %s", self._device(request), request.remote)
         return web.json_response({"name": _name(), "views": views, "settings": self.settings_ok,
                                   "extra_views": await asyncio.to_thread(extra_views, known), "version": VERSION})
@@ -172,7 +179,7 @@ class LinkGateway:
 
     async def api(self, request):
         tail = request.match_info["tail"]
-        if not allowed(request.method, tail, self.settings_ok):
+        if not allowed(request.method, tail, self.settings_ok, self.texts_ok):
             log.warning("linked device %s: %s /api/%s isn't allowed", self._device(request), request.method, tail)
             return web.json_response({"error": "not available to a linked device"}, status=403)
         self._touch(request)
@@ -220,7 +227,7 @@ class LinkGateway:
 
             if getattr(RELAY, "on", False):        # saying another Jarvis's announcement: not passed on again
                 return
-            if ev.get("type") in LINK_EVENTS:
+            if ev.get("type") in LINK_EVENTS or (self.texts_ok and ev.get("type") == "texts"):
                 try:
                     loop.call_soon_threadsafe(q.put_nowait, dict(ev))
                 except (RuntimeError, asyncio.QueueFull):
@@ -259,6 +266,9 @@ class LinkGateway:
         return web.json_response({"ok": ok})
 
     # ------------------------------------------------------------ tools
+    def _local_only(self, name: str) -> bool:
+        return name in LOCAL_ONLY_TOOLS and not (self.texts_ok and name == TEXTS_TOOL)
+
     def _tools(self):
         agent = getattr(self.remote.ctl, "agent", None)
         if agent is None:
@@ -268,13 +278,13 @@ class LinkGateway:
     async def tools_get(self, request):
         self._touch(request)
         reg = self._tools()
-        out = [t.schema() for n, t in sorted(reg._tools.items()) if n not in LOCAL_ONLY_TOOLS]
+        out = [t.schema() for n, t in sorted(reg._tools.items()) if not self._local_only(n)]
         return web.json_response({"tools": out})
 
     async def tool_post(self, request):
         data = await request.json()
         name, args = str(data.get("name", "")), data.get("args") or {}
-        if name in LOCAL_ONLY_TOOLS or not isinstance(args, dict):
+        if self._local_only(name) or not isinstance(args, dict):
             return web.json_response({"error": "not available to a linked device"}, status=403)
         self._touch(request)
         reg = self._tools()

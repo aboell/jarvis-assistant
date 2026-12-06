@@ -132,3 +132,30 @@ def test_fs_scan_sizes_and_truncation(tmp_path):
     assert len(small["children"]) == 6                     # top 5 + "smaller items"
     assert small["children"][-1]["other"] is True
     assert sum(c["size"] for c in small["children"]) == 300
+
+
+def test_list_folder_for_the_smaller_items(tmp_path):
+    import pytest
+
+    from jarvis.web import fs
+
+    root = tmp_path / "docs"
+    (root / "sub").mkdir(parents=True)
+    (root / "big.bin").write_bytes(b"x" * 5000)
+    (root / "a.txt").write_text("hi")
+    (root / "sub" / "inner.txt").write_text("hello")
+    fs.set_allowed([str(root)])
+    try:
+        out = fs.list_folder(str(root), size_of=lambda p: 1234 if p.endswith("sub") else None)
+        assert out["count"] == 3 and out["more"] == 0 and out["name"] == "docs"
+        assert [(i["name"], i["dir"], i["size"]) for i in out["items"]] == [
+            ("big.bin", False, 5000), ("sub", True, 1234), ("a.txt", False, 2)]
+        assert all(i["mtime"] > 0 for i in out["items"])
+        assert fs.list_folder(str(root))["items"][-1]["size"] is None          # not indexed: no size
+        assert fs.list_folder(str(root), limit=1)["more"] == 2
+        with pytest.raises(PermissionError):
+            fs.list_folder(str(tmp_path))
+        with pytest.raises(FileNotFoundError):
+            fs.list_folder(str(root / "big.bin"))
+    finally:
+        fs.set_allowed([])

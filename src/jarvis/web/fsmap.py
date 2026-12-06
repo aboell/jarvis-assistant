@@ -172,6 +172,11 @@ class FsMap:
                                      "size": other, "file": True})
         return node
 
+    def folder_size(self, path: str) -> int | None:
+        """A folder's size from the index, or None if it isn't indexed (yet)."""
+        d = self._find(path)
+        return d.size if d is not None else None
+
     def tree(self, path: str, keep_depth: int = 4, top: int = 16) -> dict | None:
         """Same shape as fs.scan()'s result, or None if the path isn't in the map yet."""
         t0 = time.perf_counter()

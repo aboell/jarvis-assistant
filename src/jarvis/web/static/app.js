@@ -707,7 +707,9 @@
   function renderTexts() {
     const items = texts.items || [];
     document.querySelectorAll("#texts-seg button").forEach((b) => b.classList.toggle("on", b.dataset.view === textsView));
-    const tag = texts.tag || "24H";
+    const L = J.linkState;
+    const from = L && L.linked && (L.views || []).includes("texts") ? `${String(L.name || "").toUpperCase()} · ` : "";
+    const tag = from + (texts.tag || "24H");
     if (!texts.available) {
       $("texts-count").textContent = tag;
       $("texts-list").innerHTML = texts.pending ? `<div class="empty">Loading…</div>`
@@ -734,7 +736,7 @@
       if (!m.sent) { c.names.add(m.who); c.known = c.known || m.known; }
       else if (!c.names.size) m.who.split(", ").forEach((n) => c.names.add(n));
     }
-    $("texts-count").textContent = `${chats.size} CHAT${chats.size === 1 ? "" : "S"} · 24H`;
+    $("texts-count").textContent = `${chats.size} CHAT${chats.size === 1 ? "" : "S"} · ${tag}`;
     // collapsed by default: the name, how many, and the latest line; click the header to open the conversation
     $("texts-list").innerHTML = [...chats.entries()].map(([key, c]) => {
       const open = openChats.has(key), last = c.msgs[0];
@@ -791,7 +793,13 @@
     try {
       texts = await api("/api/texts"); renderTexts();
       if (texts.pending) setTimeout(refreshTexts, 3000);
-    } catch (_) {}
+    } catch (e) {
+      const L = J.linkState;
+      if (L && L.linked && (L.views || []).includes("texts")) {      // the linked Jarvis's texts: say it's away
+        texts = { items: [], available: false, note: `${L.name} can't be reached, so its texts can't be shown.` };
+        renderTexts();
+      }
+    }
   }
   setInterval(refreshTexts, 5 * 60 * 1000);      // older ones drop off the 24-hour list
 

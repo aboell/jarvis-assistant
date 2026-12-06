@@ -419,6 +419,8 @@ key = ""                       # 32+ random characters, a password the other dev
 #                              #   they show its calendar, home, files, focus and connected services, say its
 #                              #   announcements, answer its yes/no questions and use its tools, as if at this PC
 # link_settings = true         # linked devices may look at these settings (read-only, secrets only as set / not set)
+# link_texts = false           # linked devices show this Jarvis's text messages (TEXT MESSAGES panel, "any new
+#                              # texts?", a reload when new ones arrive); new-text announcements reach them anyway
 
 # Optional: a key per device, so one can be turned away without changing the others' (its name shows on the
 # HUD while it's linked). The main key above keeps working too.

@@ -403,11 +403,15 @@ example):
   stay this device's; the linked computer's file search is offered as `linked_search_files`.
 - **SETTINGS:** **READ-ONLY <NAME> SETTINGS** shows the linked Jarvis's settings (secrets only as set / not
   set); nothing can be changed there from here.
-- **What stays here:** the microphone, speaker, Phone Link texts and this device's own sensors.
+- **Texts:** with `link_texts = true` in the main Jarvis's `[remote]` (off by default: they're private), its
+  TEXT MESSAGES panel shows here (tagged with its name), "any new texts?" asks it, and the panel reloads when
+  new ones arrive. Its new-text announcements are spoken here either way, like its other announcements.
+- **What stays here:** the microphone, speaker and this device's own sensors.
 
 How to set it up:
 
-1. **On the main Jarvis:** `[remote]` enabled, with this device's network in `allow`, and `link = true`.
+1. **On the main Jarvis:** `[remote]` enabled, with this device's network in `allow`, and `link = true`
+   (and `link_texts = true` to share its texts).
    Optionally give the device its own key in `[[remote.devices]]` (`name`, `key`), so it can be turned away
    without changing the others; its name shows on that HUD as **LINKED: <name>** while it's linked.
 2. **On this device:** `[link]` with a `name` you choose (e.g. "Home Jarvis"; the button and messages use

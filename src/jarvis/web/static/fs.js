@@ -214,6 +214,71 @@
     }
   }
   $("pv-close").addEventListener("click", closePreview);
+
+  // ------------------------------------------------------------------ folder list ("N smaller items")
+  // The map draws a folder's biggest items and groups the rest; this lists them by name, size and date.
+  let fl = { items: [], shown: new Set(), all: false, sort: "size", desc: true, req: 0 };
+  function closeList() { fl.req++; $("fs-list").hidden = true; }
+  async function openList(d) {
+    const x = d.data || d, my = ++fl.req;
+    // the items the map already draws beside the group: listed only with SHOW ALL
+    fl.shown = new Set(((d.parent && d.parent.children) || []).filter((c) => !c.data.other).map((c) => c.data.name));
+    fl.all = false;
+    $("fs-list").hidden = false;
+    $("fl-name").textContent = x.name;
+    $("fl-meta").textContent = x.path;
+    $("fl-filter").value = "";
+    $("fl-body").innerHTML = `<div class="fl-empty"><div class="spinner"></div>READING THE FOLDER</div>`;
+    try {
+      const r = await fetch(`/api/fs/list?path=${encodeURIComponent(x.path)}`, { headers: { "X-Jarvis-Token": J.token } });
+      if (!r.ok) throw new Error(await r.text());
+      const out = await r.json();
+      if (my !== fl.req) return;
+      fl.items = out.items || [];
+      fl.more = out.more || 0;
+      fl.folder = out;
+    } catch (e) { if (my === fl.req) $("fl-body").innerHTML = `<div class="fl-empty">${esc(e.message)}</div>`; return; }
+    renderList();
+  }
+  function renderList() {
+    const q = $("fl-filter").value.trim().toLowerCase();
+    const hidden = fl.items.filter((i) => !fl.shown.has(i.name));
+    let rows = (fl.all ? fl.items : hidden).filter((i) => !q || i.name.toLowerCase().includes(q));
+    const key = { name: (i) => i.name.toLowerCase(), size: (i) => (i.size == null ? -1 : i.size), mtime: (i) => i.mtime }[fl.sort];
+    rows = rows.slice().sort((a, b) => { const p = key(a), r = key(b); return (p < r ? -1 : p > r ? 1 : 0) * (fl.desc ? -1 : 1); });
+    const total = rows.reduce((s, i) => s + (i.size || 0), 0);
+    const files = rows.filter((i) => !i.dir).length, dirs = rows.length - files;
+    $("fl-name").textContent = fl.all ? `Everything in ${fl.folder.name}` : `${hidden.length.toLocaleString()} smaller items in ${fl.folder.name}`;
+    $("fl-meta").textContent = `${fmt(total)} · ${files.toLocaleString()} files${dirs ? ` · ${dirs.toLocaleString()} folders` : ""}`
+      + (q ? ` matching "${q}"` : "") + (fl.more ? ` · ${fl.more.toLocaleString()} more not listed` : "") + ` · ${fl.folder.path}`;
+    $("fl-all").textContent = fl.all ? "ONLY THE SMALLER ITEMS" : `SHOW ALL ${fl.items.length.toLocaleString()}`;
+    $("fl-all").hidden = !fl.shown.size;
+    if (!rows.length) { $("fl-body").innerHTML = `<div class="fl-empty">${q ? "NOTHING MATCHES" : "NOTHING HERE"}</div>`; return; }
+    const max = Math.max(1, ...rows.map((i) => i.size || 0));
+    const head = (k, label, num) => `<th data-k="${k}" class="${num ? "num " : ""}${fl.sort === k ? "on" : ""}">${label}${fl.sort === k ? (fl.desc ? " ▾" : " ▴") : ""}</th>`;
+    const when = (t) => new Date(t * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+    $("fl-body").innerHTML = `<table class="fl-table"><thead><tr>${head("name", "NAME")}${head("size", "SIZE", true)}${head("mtime", "MODIFIED", true)}</tr></thead><tbody>` +
+      rows.slice(0, 1500).map((i, n) => `<tr data-n="${n}" class="${fl.shown.has(i.name) ? "shown" : ""}" title="${esc(i.path)}">
+        <td class="nm">${i.dir ? "▸" : "▫"} ${esc(i.name)}<span class="fl-bar" style="width:${(100 * (i.size || 0) / max).toFixed(1)}%"></span></td>
+        <td class="num">${i.size == null ? "folder" : fmt(i.size)}</td><td class="num">${when(i.mtime)}</td></tr>`).join("") +
+      `</tbody></table>` + (rows.length > 1500 ? `<div class="fl-empty">THE FIRST 1,500 OF ${rows.length.toLocaleString()} — FILTER TO FIND THE REST</div>` : "");
+    $("fl-body").querySelectorAll("th").forEach((th) => th.addEventListener("click", () => {
+      const k = th.dataset.k;
+      if (fl.sort === k) fl.desc = !fl.desc; else { fl.sort = k; fl.desc = k !== "name"; }
+      renderList();
+    }));
+    $("fl-body").querySelectorAll("tbody tr").forEach((tr) => tr.addEventListener("click", () => {
+      const i = rows[+tr.dataset.n];
+      if (i.dir) { closeList(); startScan(i.path); }              // a folder: map it
+      else preview({ name: i.name, path: i.path, size: i.size, file: true });
+    }));
+  }
+  $("fl-filter").addEventListener("input", renderList);
+  $("fl-all").addEventListener("click", () => { fl.all = !fl.all; renderList(); });
+  $("fl-close").addEventListener("click", closeList);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && $("fs-preview").hidden && !$("fs-list").hidden) { e.stopImmediatePropagation(); closeList(); }
+  }, true);
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && !$("fs-preview").hidden) { e.stopImmediatePropagation(); closePreview(); }
   }, true);
@@ -258,7 +323,7 @@
         <dt>SIZE</dt><dd>${fmt(d.value)}</dd>
         ${x.files != null ? `<dt>FILES</dt><dd>${x.files.toLocaleString()}</dd>` : ""}
         ${x.dirs != null ? `<dt>FOLDERS</dt><dd>${x.dirs.toLocaleString()}</dd>` : ""}
-        <dt>TYPE</dt><dd>${x.other ? "grouped small items" : x.file ? "file" : x.collapsed ? "folder (click to map deeper)" : "folder"}</dd>
+        <dt>TYPE</dt><dd>${x.other ? "grouped small items (click to list them)" : x.file ? "file" : x.collapsed ? "folder (click to map deeper)" : "folder"}</dd>
       </div><div class="pth">${esc(x.path)}</div>`;
     // collapsed INSPECTOR: name, size and counts on one line
     const counts = [x.files != null ? `${x.files.toLocaleString()} files` : "", x.dirs != null ? `${x.dirs.toLocaleString()} folders` : ""].filter(Boolean);
@@ -273,6 +338,7 @@
     $("toplist").querySelectorAll(".row").forEach((r) => r.addEventListener("click", () => {
       const k = kids[+r.dataset.i];
       if (k.children) zoomTo(k); else if (k.data.collapsed) startScan(k.data.path);
+      else if (k.data.other) openList(k);
       else { inspect(k); if (isFile(k.data)) preview(k.data); }
     }));
   }
@@ -311,6 +377,7 @@
           onFocus: (n) => { focus = n; crumbs(n); list(n); inspect(n); },
           onOpenCollapsed: (n) => startScan(n.data.path),
           onFile: (n) => preview(n.data),
+          onOther: (n) => openList(n),
           canUp: (n) => !!pathAbove(n.data.path),
           onUp: () => goUp(),
         });
@@ -353,9 +420,9 @@
       .attr("stroke", "#02060c").attr("stroke-width", 0.6)
       .attr("pointer-events", (d) => (visible(d.current) ? "auto" : "none"))
       .attr("d", (d) => arc(d.current))
-      .style("cursor", (d) => (d.children || d.data.collapsed ? "pointer" : "default"))
+      .style("cursor", (d) => (d.children || d.data.collapsed || d.data.other ? "pointer" : "default"))
       .on("mousemove", showTip).on("mouseleave", hideTip)
-      .on("click", (e, d) => { if (d.children) clicked(e, d); else if (d.data.collapsed) startScan(d.data.path); else if (isFile(d.data)) preview(d.data); });
+      .on("click", (e, d) => { if (d.children) clicked(e, d); else if (d.data.collapsed) startScan(d.data.path); else if (d.data.other) openList(d); else if (isFile(d.data)) preview(d.data); });
     const label = g.append("g").attr("pointer-events", "none").attr("text-anchor", "middle")
       .style("user-select", "none").style("font-size", "10.5px").style("fill", "#e9fbff")
       .selectAll("text").data(root.descendants().slice(1)).join("text")
@@ -417,11 +484,12 @@
         .attr("fill", (d) => (d.depth === 0 ? "rgba(6,18,30,.6)" : colorFor(real(d))))
         .attr("fill-opacity", (d) => (d.children ? 0.25 : 0.8))
         .attr("stroke", (d) => (d.depth === 1 ? "rgba(53,227,255,.5)" : "rgba(2,6,12,.9)"))
-        .style("cursor", (d) => (d.depth > 0 && (d.children || d.data.collapsed) ? "pointer" : "default"))
+        .style("cursor", (d) => (d.depth > 0 && (d.children || d.data.collapsed || d.data.other) ? "pointer" : "default"))
         .on("mousemove", (e, d) => showTip(e, real(d))).on("mouseleave", hideTip)
         .on("click", (e, d) => {
           e.stopPropagation();
           if (isFile(d.data) && !d.children) { preview(d.data); return; }   // a file: preview it
+          if (d.data.other && !d.children) { openList(real(d)); return; }    // "N smaller items": list them
           let t = d; while (t.depth > 1) t = t.parent;      // zoom one level at a time
           const r = real(t);
           if (t.depth === 1 && r.children) draw(r);

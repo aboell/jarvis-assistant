@@ -87,6 +87,24 @@ main { position: relative; z-index: 1; height: calc(100% - 58px); }
 .fs-preview { position: absolute; inset: 4% 6%; z-index: 5; display: grid; grid-template-rows: auto 1fr; gap: 10px;
   padding: 14px; background: rgba(3, 10, 18, .94); border: 1px solid var(--line-strong); box-shadow: 0 0 40px rgba(0,0,0,.7), var(--glow); }
 .fs-preview[hidden] { display: none; }
+#fs-preview { z-index: 6; }               /* a file's preview opens over the folder list */
+.fl-tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+.fl-tools .cfg-in { width: 180px; padding: 4px 8px; }
+.fl-body { min-height: 0; overflow: auto; border: 1px solid var(--line); background: rgba(0, 0, 0, .3); }
+.fl-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.fl-table th { position: sticky; top: 0; background: rgba(4, 14, 24, .98); color: var(--dim); font-weight: 400;
+  letter-spacing: .18em; font-size: 10px; text-align: left; padding: 7px 10px; cursor: pointer; user-select: none;
+  border-bottom: 1px solid var(--line-strong); }
+.fl-table th.num, .fl-table td.num { text-align: right; }
+.fl-table th.on { color: var(--cyan, #35e3ff); }
+.fl-table td { padding: 5px 10px; border-bottom: 1px solid rgba(53, 227, 255, .06); white-space: nowrap; }
+.fl-table td.nm { white-space: normal; word-break: break-all; color: var(--text); }
+.fl-table td.num { font-family: var(--mono); color: var(--dim); }
+.fl-table tr { cursor: pointer; }
+.fl-table tbody tr:hover td { background: rgba(53, 227, 255, .08); }
+.fl-table tr.shown td { opacity: .55; }
+.fl-bar { display: block; height: 2px; margin-top: 3px; background: rgba(53, 227, 255, .45); }
+.fl-empty { padding: 30px; text-align: center; color: var(--dim); letter-spacing: .2em; font-size: 11px; }
 .pv-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
 .pv-head b { display: block; color: #fff; font-size: 14px; word-break: break-all; }
 .pv-head span { display: block; color: var(--dim); font-family: var(--mono); font-size: 11px; margin-top: 3px; }

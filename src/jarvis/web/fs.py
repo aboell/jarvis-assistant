@@ -134,6 +134,39 @@ class _Scan:
         return node
 
 
+LIST_LIMIT = 3000
+
+
+def list_folder(path: str, size_of=None, limit: int = LIST_LIMIT) -> dict:
+    """One folder's own files and folders (names, sizes, modified times; never opened), largest first: what a
+    map's "N smaller items" stands for. size_of(path) gives a folder's size from the file index (None when it
+    isn't there; the folder is then listed without one)."""
+    p = os.path.abspath(path)
+    if not is_allowed(p):
+        raise PermissionError(f"{path} is outside the folders Jarvis may map")
+    if not os.path.isdir(p):
+        raise FileNotFoundError(f"Not a folder: {path}")
+    items = []
+    with os.scandir(p) as it:
+        for e in it:
+            try:
+                if e.is_dir(follow_symlinks=False):
+                    if _is_link_or_junction(e):
+                        continue
+                    st = e.stat(follow_symlinks=False)
+                    size = size_of(e.path) if size_of else None
+                    items.append({"name": e.name, "path": e.path, "dir": True, "size": size, "mtime": st.st_mtime})
+                else:
+                    st = e.stat(follow_symlinks=False)
+                    items.append({"name": e.name, "path": e.path, "dir": False, "size": st.st_size,
+                                  "mtime": st.st_mtime})
+            except OSError:
+                continue
+    items.sort(key=lambda i: (i["size"] if i["size"] is not None else -1, i["name"].lower()), reverse=True)
+    return {"path": p, "name": os.path.basename(p.rstrip("\\/")) or p, "count": len(items),
+            "items": items[:limit], "more": max(0, len(items) - limit)}
+
+
 def scan(path: str, keep_depth: int = 4, top: int = 16, time_limit: float = 40.0,
          refresh: bool = False) -> dict:
     p = os.path.abspath(path)  # not resolve(): keep mapped drives as M:\ rather than UNC

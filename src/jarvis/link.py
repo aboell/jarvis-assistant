@@ -290,7 +290,7 @@ class Link:
             else:
                 self.confirm_ids.discard(cid)
             self.publish({**ev, "id": f"link:{cid}"})
-        elif t in ("vips", "mail", "reminder", "traffic", "home_show"):
+        elif t in ("vips", "mail", "reminder", "traffic", "home_show", "texts"):
             self.publish(ev)
 
     def say(self, text: str) -> None:
