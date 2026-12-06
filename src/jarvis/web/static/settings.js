@@ -85,23 +85,50 @@
 
   const title = (s) => (s.parts.length ? s.parts.join(" › ") : "general").toUpperCase();
 
+  // the menu's nested sections start collapsed; opening one (or a section inside it) expands it. Remembered per browser.
+  const NAV_OPEN = "jarvis.settings.navOpen";
+  let navShownFor;
+  const navOpen = new Set((() => { try { return JSON.parse(localStorage.getItem(NAV_OPEN)) || []; } catch { return []; } })());
+  const keepNavOpen = () => { try { localStorage.setItem(NAV_OPEN, JSON.stringify([...navOpen])); } catch { /* not kept */ } };
+
   function renderNav() {
     const q = search.value.trim().toLowerCase();
     const list = sections().filter((s) => !q || s.key.toLowerCase().includes(q) || (s.help || "").toLowerCase().includes(q)
       || s.fields.some((f) => f.key.toLowerCase().includes(q) || (f.help || "").toLowerCase().includes(q)));
-    const pagesItem = readonly ? "" : `<button class="cfg-nav-item cfg-nav-pages${current === PAGES ? " active" : ""}" data-pages
-        title="Build your own tabs from a server or web API, without code">PAGES <i>your own tabs</i></button>`;
     const isHome = (s) => s.key === "home" || s.key.startsWith("home.");
-    const homeList = readonly ? [] : list.filter(isHome);
-    const item = (s, extra = 0) => `<button class="cfg-nav-item${s.key === current ? " active" : ""}${s.present ? "" : " absent"}"
-        data-key="${esc(s.key)}" style="padding-left:${10 + extra + Math.max(0, s.parts.length - 1) * 14}px"
+    // the menu as a tree: PAGES (with HOME's sections under it), then every other section under its nearest parent
+    const keys = new Set(list.map((s) => s.key));
+    const parentOf = (s) => {
+      if (!readonly && s.key === "home") return PAGES;
+      for (let n = s.parts.length - 1; n > 0; n--) { const k = s.parts.slice(0, n).join("."); if (keys.has(k)) return k; }
+      return null;
+    };
+    const rows = [];
+    if (!readonly) rows.push({ key: PAGES, parent: null, pages: true });
+    for (const s of readonly ? [] : list.filter(isHome)) rows.push({ key: s.key, parent: parentOf(s), s });
+    for (const s of list.filter((x) => readonly || !isHome(x))) rows.push({ key: s.key, parent: parentOf(s), s });
+    const byKey = new Map(rows.map((r) => [r.key, r]));
+    const hasKids = new Set(rows.map((r) => r.parent).filter((p) => p !== null));
+    if (current !== navShownFor) {                           // a section opened from anywhere: its parents open too
+      navShownFor = current;
+      for (let p = byKey.get(current)?.parent; p != null; p = byKey.get(p)?.parent) navOpen.add(p);
+      keepNavOpen();
+    }
+    const depth = (r) => { let d = 0; for (let p = r.parent; p != null; p = byKey.get(p)?.parent) d++; return d; };
+    const shown = (r) => { for (let p = r.parent; p != null; p = byKey.get(p)?.parent) if (!q && !navOpen.has(p)) return false; return true; };
+    const twisty = (r) => hasKids.has(r.key)
+      ? `<span class="cfg-tw" data-tw="${esc(r.key)}" title="${navOpen.has(r.key) || q ? "Collapse" : "Expand"}">${navOpen.has(r.key) || q ? "▾" : "▸"}</span>`
+      : `<span class="cfg-tw none"></span>`;
+    const html = rows.filter(shown).map((r) => {
+      const pad = `style="padding-left:${6 + depth(r) * 14}px"`;
+      if (r.pages) return `<button class="cfg-nav-item cfg-nav-pages${current === PAGES ? " active" : ""}" data-pages ${pad}
+        title="Build your own tabs from a server or web API, without code">${twisty(r)}PAGES <i>your own tabs</i></button>`;
+      const s = r.s;
+      return `<button class="cfg-nav-item${s.key === current ? " active" : ""}${s.present ? "" : " absent"}" data-key="${esc(s.key)}" ${pad}
         title="${esc(s.present ? s.key || "settings outside any section" : "Not set up — click to see it and add it")}">
-        ${esc(s.parts.length ? s.parts[s.parts.length - 1] : "general")}${s.array ? " <i>[ ]</i>" : ""}${s.present ? "" : " <i>+</i>"}</button>`;
-    nav.innerHTML = pagesItem + homeList.map((s) => item(s, 14)).join("") + list.filter((s) => readonly || !isHome(s)).map((s) => `<button class="cfg-nav-item${s.key === current ? " active" : ""}${s.present ? "" : " absent"}"
-        data-key="${esc(s.key)}" style="padding-left:${10 + Math.max(0, s.parts.length - 1) * 14}px"
-        title="${esc(s.present ? s.key || "settings outside any section" : "Not set up — click to see it and add it")}">
-        ${esc(s.parts.length ? s.parts[s.parts.length - 1] : "general")}${s.array ? " <i>[ ]</i>" : ""}${s.present ? "" : " <i>+</i>"}</button>`).join("")
-      || `<div class="cfg-empty">Nothing matches.</div>`;
+        ${twisty(r)}${esc(s.parts.length ? s.parts[s.parts.length - 1] : "general")}${s.array ? " <i>[ ]</i>" : ""}${s.present ? "" : " <i>+</i>"}</button>`;
+    }).join("");
+    nav.innerHTML = html || `<div class="cfg-empty">Nothing matches.</div>`;
   }
 
   // ---------------------------------------------------------------- fields
@@ -422,6 +449,16 @@
 
   // ---------------------------------------------------------------- wiring
   nav.addEventListener("click", (e) => {
+    const tw = e.target.closest("[data-tw]");
+    if (tw) {                                                // the arrow: just open or close the group
+      const k = tw.closest("[data-pages]") ? PAGES : tw.dataset.tw;   // (PAGES' key can't sit in an attribute)
+      if (search.value.trim()) return;                       // a search shows everything that matches
+      if (navOpen.has(k)) navOpen.delete(k); else navOpen.add(k);
+      keepNavOpen(); renderNav();
+      return;
+    }
+    const grp = e.target.closest("[data-pages],[data-key]");
+    if (grp) { navOpen.add(grp.dataset.key ?? PAGES); keepNavOpen(); }   // opening a group shows what's in it
     if (e.target.closest("[data-pages]")) {
       if (rawMode) toggleRaw();
       current = PAGES;

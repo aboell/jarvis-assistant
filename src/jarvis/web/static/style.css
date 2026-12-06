@@ -704,6 +704,9 @@ body.focus .col-resize { display: none; }
 .cfg-nav-item.active { border-left-color: var(--cyan); background: rgba(53, 227, 255, .1); color: var(--cyan-soft); }
 .cfg-nav-item.absent { color: var(--dim); }
 .cfg-nav-item i { font-style: normal; color: var(--dimmer); }
+.cfg-tw { display: inline-block; width: 14px; margin-right: 2px; color: var(--dim); text-align: center; }
+.cfg-tw:hover { color: var(--cyan-soft); }
+.cfg-tw.none { visibility: hidden; }
 .cfg-main { display: grid; grid-template-rows: auto 1fr; gap: 12px; overflow: hidden; }
 .cfg-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .cfg-bar .btn:disabled { opacity: .35; cursor: default; box-shadow: none; }
