@@ -41,8 +41,10 @@ button, input, select { font-family: inherit; color: inherit; }
 /* ---------------------------------------------------------------- header */
 header {
   position: relative; z-index: 2;
-  display: grid; grid-template-columns: 1fr auto 1fr; align-items: center;
-  height: 58px; padding: 0 22px;
+  /* the tabs sit in the middle while there's room; when the right side needs more, its column takes all it
+     needs (one line) and the tabs move left instead of the right side wrapping under them */
+  display: grid; grid-template-columns: minmax(max-content, 1fr) auto minmax(max-content, 1fr); align-items: center;
+  column-gap: 18px; height: 58px; padding: 0 22px;
   border-bottom: 1px solid var(--line);
   background: linear-gradient(180deg, rgba(5, 20, 34, 0.9), rgba(5, 14, 24, 0.6));
 }
@@ -66,6 +68,20 @@ header {
 .tab.active { color: var(--bg); background: var(--cyan); box-shadow: var(--glow); font-weight: 700; }
 
 .header-right { display: flex; justify-content: flex-end; align-items: center; gap: 22px; color: var(--dim); font-size: 12px; }
+.header-right > *, .brand { white-space: nowrap; }
+/* When the header doesn't fit on one line, app.js tightens it a step at a time (hdr-1..4) until it does. */
+header.hdr-1 .header-right { gap: 14px; }
+header.hdr-1 .tab { padding: 7px 14px; letter-spacing: .2em; }
+header.hdr-1 .clock { line-height: 1.05; text-align: right; }
+header.hdr-1 .clock small { display: block; margin-left: 0; }
+header.hdr-2 .brand-sub { display: none; }
+header.hdr-2 .tab { padding: 7px 10px; letter-spacing: .14em; }
+header.hdr-2 .focus-btn .lbl { display: none; }                 /* COMMANDS / FOCUS: just their marks */
+header.hdr-3 .header-right { gap: 9px; }
+header.hdr-3 .wx-more { display: none; }                         /* the weather's second line */
+header.hdr-3 .tab { padding: 7px 8px; letter-spacing: .1em; }
+header.hdr-4 .wx { display: none; }                            /* narrow: no weather in the header */
+header.hdr-4 { padding: 0 14px; column-gap: 10px; }
 .clock { font-family: var(--mono); font-size: 20px; color: var(--text); letter-spacing: 0.06em; }
 .clock small { font-size: 11px; color: var(--dim); margin-left: 6px; }
 .wx { text-align: right; line-height: 1.25; }

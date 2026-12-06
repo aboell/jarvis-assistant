@@ -93,6 +93,33 @@
   }
   tick(); setInterval(tick, 1000 * 10);
 
+  // ------------------------------------------------------------------ header: one line, always
+  // When the tabs and the right side don't both fit, the tabs move left (the grid) and the header tightens a step
+  // at a time (hdr-1: smaller gaps, the date under the time; hdr-2: no subtitle, button marks only; hdr-3: the
+  // weather's first line only; hdr-4: no weather) until it fits. Re-checked when the window or anything in the header changes size.
+  (function fitHeader() {
+    const hdr = document.querySelector("header");
+    if (!hdr) return;
+    const STEPS = ["hdr-1", "hdr-2", "hdr-3", "hdr-4"];
+    let queued = false;
+    const fit = () => {
+      queued = false;
+      hdr.classList.remove(...STEPS);
+      for (const s of STEPS) {
+        if (hdr.scrollWidth <= hdr.clientWidth + 1) break;
+        hdr.classList.add(s);
+      }
+    };
+    const soon = () => { if (!queued) { queued = true; requestAnimationFrame(fit); } };
+    window.addEventListener("resize", soon);
+    if (window.ResizeObserver) {
+      const ro = new ResizeObserver(soon);
+      for (const el of hdr.querySelectorAll(".brand, .tabs, .header-right")) ro.observe(el);
+    }
+    document.fonts && document.fonts.ready.then(soon);
+    soon();
+  })();
+
   // ------------------------------------------------------------------ state + reactor
   const STATE_COLORS = {
     idle: [53, 227, 255], listening: [142, 241, 255], thinking: [255, 181, 71],
@@ -617,7 +644,7 @@
     try {
       const d = await api("/api/weather");
       if (d.pending) { setTimeout(refreshWeather, 3000); return; }
-      if (d.now) $("wx").innerHTML = `<b>${esc(d.now.temperature)}</b> ${esc(d.now.conditions)}<br>${esc((d.location || "").split(",")[0])} · feels ${esc(d.now.feels_like)}`;
+      if (d.now) $("wx").innerHTML = `<b>${esc(d.now.temperature)}</b> ${esc(d.now.conditions)}<span class="wx-more"><br>${esc((d.location || "").split(",")[0])} · feels ${esc(d.now.feels_like)}</span>`;
     } catch (_) {}
   }
   setInterval(refreshWeather, 15 * 60 * 1000);
