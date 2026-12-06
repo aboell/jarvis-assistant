@@ -170,13 +170,14 @@ def test_pages_endpoints_save_list_and_refuse_other_origins():
     srv.start()
     base, tok = srv.url.rstrip("/"), srv.token
     try:
-        assert _req(base + "/api/pages", tok) == {"pages": []}
+        home = {"id": "home", "title": "HOME", "builtin": True, "enabled": True}
+        assert _req(base + "/api/pages", tok) == {"pages": [home]}
         data = {"connections": {"api": {"type": "web", "name": "Example", "url": "https://api.example.com", "auth": "bearer"}},
                 "pages": [{"id": "ops", "title": "Ops", "refresh_min": 15, "panels": [
                     {"id": "p1", "title": "Items", "connection": "api", "call": {"path": "/items"}, "rows": "items",
                      "columns": [{"path": "name", "label": "NAME"}]}]}]}
         assert _req(base + "/api/pages/config", tok, {"data": data, "secrets": {"api": {"token": "s3cret"}}}) == {"ok": True}
-        assert _req(base + "/api/pages", tok)["pages"] == [{"id": "ops", "title": "OPS", "refresh_min": 15}]
+        assert _req(base + "/api/pages", tok)["pages"] == [home, {"id": "ops", "title": "OPS", "refresh_min": 15}]
         got = _req(base + "/api/pages/config", tok)
         assert "s3cret" not in json.dumps(got) and got["connections"]["api"]["secrets_set"]["token"] is True
         assert got["calls_per_day"] == {"api": 96}

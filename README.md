@@ -932,6 +932,11 @@ reads (`get_`, `list_`, `report_`, `search_`...); any other is refused when call
 The builder lists the tools it left out and says why, and shows about how many reads a day each connection gets
 (some servers record every read in their logs).
 
+**HOME is a page too.** It's listed first under PAGES as a built-in page: rename its tab, hide it, or move it
+among the tabs (the arrows on each page set the tab order). Its settings, the `[home]` sections of
+`config.toml` (devices, LG, Nest, FortiGate, history...), sit under PAGES in the SETTINGS list and are linked
+from its entry. Hidden, it still reads the devices in the background for the car app and "show home status".
+
 Kept on this PC in `data/pages/`: `pages.json` (the connections and pages), `secrets.json` (tokens, passwords
 and API keys, never sent to the HUD) and each OAuth sign-in. A panel keeps only the fields you chose. Pages are
 this PC's own: a linked device doesn't see them.

@@ -124,12 +124,21 @@
   // ---------------------------------------------------------------- tabs
   async function sync() {
     try { list = (await J.api("/api/pages")).pages || []; } catch (_) { return; }
-    const want = new Set(list.map((p) => `pg-${p.id}`));
+    const want = new Set(list.filter((p) => !p.builtin).map((p) => `pg-${p.id}`));
     document.querySelectorAll(".tab.pg-tab").forEach((t) => {
       if (!want.has(t.dataset.view)) { document.getElementById(`view-${t.dataset.view}`)?.remove(); t.remove(); }
     });
     const before = document.querySelector('.tab[data-view="settings"]');
     for (const p of list) {
+      if (p.builtin) {                                   // HOME: its own screen; PAGES sets its name, place, shown
+        const tab = document.querySelector(`.tab[data-view="${p.id}"]`);
+        if (!tab) continue;
+        before.before(tab);
+        tab.textContent = p.title;
+        tab.hidden = !p.enabled;
+        if (tab.hidden && tab.classList.contains("active")) document.querySelector('.tab[data-view="core"]')?.click();
+        continue;
+      }
       let tab = document.querySelector(`.tab[data-view="pg-${p.id}"]`);
       if (!tab) {
         tab = document.createElement("button");
@@ -158,7 +167,7 @@
     if (id) { render(id); load(id, false); }
   });
   setInterval(() => {                                    // the server keeps each page warm; pick up its new copy
-    for (const p of list) {
+    for (const p of list.filter((x) => !x.builtin)) {
       const s = snaps[p.id];
       if (!s || Date.now() / 1000 - s.at > p.refresh_min * 60) load(p.id, false);
     }

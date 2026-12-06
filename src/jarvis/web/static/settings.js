@@ -91,7 +91,13 @@
       || s.fields.some((f) => f.key.toLowerCase().includes(q) || (f.help || "").toLowerCase().includes(q)));
     const pagesItem = readonly ? "" : `<button class="cfg-nav-item cfg-nav-pages${current === PAGES ? " active" : ""}" data-pages
         title="Build your own tabs from a server or web API, without code">PAGES <i>your own tabs</i></button>`;
-    nav.innerHTML = pagesItem + list.map((s) => `<button class="cfg-nav-item${s.key === current ? " active" : ""}${s.present ? "" : " absent"}"
+    const isHome = (s) => s.key === "home" || s.key.startsWith("home.");
+    const homeList = readonly ? [] : list.filter(isHome);
+    const item = (s, extra = 0) => `<button class="cfg-nav-item${s.key === current ? " active" : ""}${s.present ? "" : " absent"}"
+        data-key="${esc(s.key)}" style="padding-left:${10 + extra + Math.max(0, s.parts.length - 1) * 14}px"
+        title="${esc(s.present ? s.key || "settings outside any section" : "Not set up — click to see it and add it")}">
+        ${esc(s.parts.length ? s.parts[s.parts.length - 1] : "general")}${s.array ? " <i>[ ]</i>" : ""}${s.present ? "" : " <i>+</i>"}</button>`;
+    nav.innerHTML = pagesItem + homeList.map((s) => item(s, 14)).join("") + list.filter((s) => readonly || !isHome(s)).map((s) => `<button class="cfg-nav-item${s.key === current ? " active" : ""}${s.present ? "" : " absent"}"
         data-key="${esc(s.key)}" style="padding-left:${10 + Math.max(0, s.parts.length - 1) * 14}px"
         title="${esc(s.present ? s.key || "settings outside any section" : "Not set up — click to see it and add it")}">
         ${esc(s.parts.length ? s.parts[s.parts.length - 1] : "general")}${s.array ? " <i>[ ]</i>" : ""}${s.present ? "" : " <i>+</i>"}</button>`).join("")
@@ -539,6 +545,17 @@
     document.querySelector('.tab[data-view="home"]')?.click();
     if (J.openHomeAdd) J.openHomeAdd({ refresh: true, note: r && !r.busy ? { text: `${title}: ${r.message}`, bad: !r.ok } : null });
   }
+
+  // SETTINGS > PAGES > HOME: its sections (the [home] tables), for the builder's links
+  J.homeSections = () => (loaded ? sections() : []).filter((s) => s.key === "home" || s.key.startsWith("home."))
+    .map((s) => ({ key: s.key, label: s.parts.slice(1).join(" › ") || "home", present: s.present }));
+  J.openSettingsSection = (key) => {
+    if (rawMode) toggleRaw();
+    current = key;
+    renderNav(); renderBody();
+    body.scrollTop = 0;
+    nav.querySelector(".cfg-nav-item.active")?.scrollIntoView({ block: "nearest" });
+  };
 
   // HOME > + ADD DEVICES: open SETTINGS at an account's section, with the setting to fill in ready
   J.openSettings = async (o) => {

@@ -52,7 +52,7 @@ class FakeSource:
 # ---------------------------------------------------------------- definitions and secrets
 def test_validate_cleans_and_refuses():
     clean = pages.validate({"connections": CONN, "pages": [page(type="weird", limit=99999, junk=1)]})
-    p = clean["pages"][0]
+    p = clean["pages"][-1]
     assert p["title"] == "OPS" and p["refresh_min"] == pages.MIN_REFRESH        # at least 5 minutes
     x = p["panels"][0]
     assert x["type"] == "table" and x["limit"] == pages.MAX_ROWS and "junk" not in x
@@ -103,7 +103,7 @@ def test_paths_and_shapes():
 
 # ---------------------------------------------------------------- panels
 def panel(**kw):
-    return pages.validate({"connections": CONN, "pages": [page(**kw)]})["pages"][0]["panels"][0]
+    return pages.validate({"connections": CONN, "pages": [page(**kw)]})["pages"][-1]["panels"][0]
 
 
 def test_table_keeps_only_the_chosen_fields_sorted_and_grouped():
@@ -136,7 +136,7 @@ def test_snapshot_reads_each_panel_and_reuses_the_copy(monkeypatch):
     assert snap["layout"][0]["title"] == "Sign-ins" and snap["refresh_min"] == 5
     pages.snapshot("ops")
     assert len(src.calls) == 1                                                   # younger than the refresh: reused
-    assert [p["id"] for p in pages.page_list()] == ["ops"]                      # a page with no panels has no tab
+    assert [p["id"] for p in pages.page_list()] == ["home", "ops"]              # a page with no panels has no tab
     assert pages.calls_per_day() == {"api": 288}
     with pytest.raises(KeyError):
         pages.snapshot("nope")
@@ -191,3 +191,22 @@ def test_web_is_get_only_with_its_sign_in_headers():
     with pytest.raises(ValueError):
         page_sources.WebSource("f", {"url": "file:///etc"}).url_for({})
     assert not hasattr(w, "post") and not hasattr(w, "put")
+
+
+# ---------------------------------------------------------------- HOME, a built-in page
+def test_home_is_a_built_in_page_placed_named_and_shown_from_pages():
+    assert pages.load()["pages"] == [{"id": "home", "builtin": True, "title": "HOME", "enabled": True}]   # nothing saved yet
+    assert pages.page_list() == [{"id": "home", "title": "HOME", "builtin": True, "enabled": True}]
+    pages.save({"connections": CONN, "pages": [page(), {"id": "home", "builtin": True, "title": "house", "enabled": False,
+                                                        "panels": [{"id": "junk"}], "refresh_min": 1}]})
+    saved = pages.load()["pages"]
+    assert [p["id"] for p in saved] == ["ops", "home"]                           # moved after the custom page
+    assert saved[1] == {"id": "home", "builtin": True, "title": "HOUSE", "enabled": False}   # nothing else kept
+    assert pages.page_list()[1] == {"id": "home", "title": "HOUSE", "builtin": True, "enabled": False}
+    pages.save({"connections": CONN, "pages": [page()]})                         # can't be removed: it comes back
+    assert [p["id"] for p in pages.load()["pages"]] == ["home", "ops"]
+    with pytest.raises(KeyError):
+        pages.snapshot("home")                                                   # its screen is its own
+    assert pages.calls_per_day() == {"api": 288}
+    with pytest.raises(ValueError, match="built-in"):
+        pages.validate({"connections": {}, "pages": [{"id": "garage", "builtin": True}]})

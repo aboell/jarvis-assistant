@@ -205,7 +205,20 @@
       ${preview}</div>`;
   }
 
+  const moveBtns = (pi) => `<button class="cfg-link" data-pgmv="${pi}.-1" title="Move the tab left">↑</button><button class="cfg-link" data-pgmv="${pi}.1" title="Move the tab right">↓</button>`;
+
+  function builtinHtml(p, pi) {
+    const secs = (J.homeSections ? J.homeSections() : []);
+    const links = secs.map((s) => `<button class="pgb-chip${s.present ? "" : " absent"}" data-opensec="${esc(s.key)}" title="${s.present ? "Open these settings" : "Not set up yet: open it to add it"}">${esc(s.label)}${s.present ? "" : " +"}</button>`).join("");
+    return `<div class="pgb-card pgb-builtin"><div class="pgb-head"><b>${esc(p.title)}</b><span class="pgb-dim">built in · its devices, controls, cameras and history</span>${moveBtns(pi)}</div>
+      ${row("TAB NAME", inp(`pages.${pi}.title`, p.title))}
+      ${row("SHOWN", `<label class="cfg-switch"><input type="checkbox" data-b="pages.${pi}.enabled" data-t="check" ${p.enabled !== false ? "checked" : ""}><span>${p.enabled !== false ? "ON" : "OFF"}</span></label>`,
+        "Hidden, it still reads the devices in the background (the car app and \"show home status\" use it).")}
+      ${row("ITS SETTINGS", `<div class="pgb-chips">${links || `<em class="pgb-dim">Loading…</em>`}</div>`, "The [home] sections of config.toml; they're also listed under PAGES on the left.")}</div>`;
+  }
+
   function pageHtml(p, pi) {
+    if (p.builtin) return builtinHtml(p, pi);
     const panels = p.panels.map((x, xi) => {
       const key = `${pi}.${xi}`, c = work.connections[x.connection];
       const what = c ? `${c.name || x.connection} · ${(x.call || {}).tool || (x.call || {}).path || "nothing picked"}` : "no connection";
@@ -217,7 +230,7 @@
         ${open === key ? panelEditor(pi, xi) : ""}</div>`;
     }).join("");
     return `<div class="pgb-card"><div class="pgb-head"><b>${esc(p.title || p.id)}</b><span class="pgb-dim">tab ${esc(p.id)} · ${p.panels.length} panel${p.panels.length === 1 ? "" : "s"}</span>
-        <button class="cfg-link danger" data-rmpage="${pi}">remove page</button></div>
+        ${moveBtns(pi)}<button class="cfg-link danger" data-rmpage="${pi}">remove page</button></div>
       ${row("TAB NAME", inp(`pages.${pi}.title`, p.title))}
       ${row("RE-READ EVERY", inp(`pages.${pi}.refresh_min`, p.refresh_min || 15, 'type="number" data-t="num" min="5"'), "minutes (at least 5). Some servers record every read in their logs; keep it as long as you can live with.")}
       ${row("SHOWN", `<label class="cfg-switch"><input type="checkbox" data-b="pages.${pi}.enabled" data-t="check" ${p.enabled !== false ? "checked" : ""}><span>${p.enabled !== false ? "ON" : "OFF"}</span></label>`)}
@@ -237,7 +250,7 @@
       <h3 class="pgb-h">CONNECTIONS</h3>
       ${conns.length ? conns.map(([id, c]) => connHtml(id, c)).join("") : `<div class="cfg-empty">No connections yet. Add the server a page will read from.</div>`}
       <button class="btn" data-addconn>+ CONNECTION</button>
-      <h3 class="pgb-h">PAGES</h3>
+      <h3 class="pgb-h">PAGES <span class="pgb-dim">in the order of their tabs</span></h3>
       ${work.pages.length ? work.pages.map(pageHtml).join("") : `<div class="cfg-empty">No pages yet.</div>`}
       <button class="btn" data-addpage ${conns.length ? "" : "disabled"}>+ PAGE</button></div>`;
     wire();
@@ -282,7 +295,7 @@
       after();
     });
     root.addEventListener("click", async (e) => {
-      const d = (e.target.closest("[data-save],[data-discard],[data-addconn],[data-rmconn],[data-addpage],[data-rmpage],[data-addpanel],[data-prm],[data-pmv],[data-edit],[data-catalog],[data-try],[data-rows],[data-field],[data-coladd],[data-colrm],[data-colmv],[data-signin]") || {}).dataset;
+      const d = (e.target.closest("[data-save],[data-discard],[data-addconn],[data-rmconn],[data-addpage],[data-rmpage],[data-addpanel],[data-prm],[data-pmv],[data-edit],[data-catalog],[data-try],[data-rows],[data-field],[data-coladd],[data-colrm],[data-colmv],[data-signin],[data-pgmv],[data-opensec]") || {}).dataset;
       if (!d) return;
       if ("save" in d) return save();
       if ("discard" in d) { work = clone(saved); newSecrets = {}; status = ""; return render(); }
@@ -319,6 +332,17 @@
         if (j < 0 || j >= list.length) return;
         [list[xi], list[j]] = [list[j], list[xi]]; open = null;
         return after();
+      }
+      if (d.pgmv) {
+        const [pi, dir] = d.pgmv.split(".").map(Number), j = pi + dir;
+        if (j < 0 || j >= work.pages.length) return;
+        [work.pages[pi], work.pages[j]] = [work.pages[j], work.pages[pi]]; open = null;
+        return after();
+      }
+      if (d.opensec) {
+        if (dirty() && !confirm("Your PAGES changes aren't saved. Leave them unsaved and open these settings?")) return;
+        if (dirty()) { work = clone(saved); newSecrets = {}; status = ""; }
+        return J.openSettingsSection && J.openSettingsSection(d.opensec);
       }
       if (d.edit) { open = open === d.edit ? null : d.edit; return after(false); }
       if (d.catalog) {

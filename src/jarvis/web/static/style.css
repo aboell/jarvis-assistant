@@ -948,3 +948,5 @@ a.ext:hover { color: var(--cyan-soft); }
 .pgb-skip { font-size: 11px; color: var(--dim); margin-top: 4px; }
 .pgb-tokens code { margin-right: 6px; }
 .cfg-in.bad { border-color: var(--red); }
+.pgb-builtin { border-color: var(--line-strong); }
+.pgb-chip.absent { color: var(--dim); border-style: dashed; }

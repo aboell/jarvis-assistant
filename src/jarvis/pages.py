@@ -12,6 +12,10 @@ panel = {"id", "title", "connection", "call": {"tool", "args"} (MCP) | {"path", 
          "value": {"path", "format"} (tile), "label_path", "value_path" (bars), "group_by_day": path,
          "sort": {"path", "desc"}, "limit", "width": "half"|"full", "place": "main"|"tiles"}
 
+Built-in pages (HOME) sit in the same list, so their tab's name, whether it's shown and its place among the tabs
+are set in PAGES too: {"id": "home", "builtin": true, "title", "enabled"}. Their screens and settings are their
+own (HOME's are the [home] sections of config.toml); they have no panels and can't be removed.
+
 Strings in arguments can hold date tokens, worked out on every read: {now}, {today} (local midnight),
 {midnight_yesterday}, {date} (YYYY-MM-DD), {days_ago:N}, {hours_ago:N}.
 """
@@ -38,6 +42,7 @@ FORMATS = ("text", "number", "money", "percent", "date", "datetime", "time", "ag
 CONN_TYPES = {"mcp": ("none", "bearer", "oauth"), "web": ("none", "bearer", "header", "basic")}
 SECRET_KEYS = ("token", "password")
 ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
+BUILTIN = {"home": "HOME"}          # built-in tabs that PAGES places, names and shows or hides
 
 _lock = threading.Lock()
 _cache: dict = {}                  # page id -> snapshot
@@ -65,9 +70,16 @@ def _write(name: str, data: dict) -> None:
     tmp.replace(d / name)
 
 
+def _with_builtins(pages_: list) -> list:
+    """Every built-in page is in the list (first, the way the tabs were, until it's moved)."""
+    have = {p.get("id") for p in pages_ if p.get("builtin")}
+    missing = [{"id": b, "builtin": True, "title": t, "enabled": True} for b, t in BUILTIN.items() if b not in have]
+    return missing + pages_
+
+
 def load() -> dict:
     data = _read("pages.json")
-    return {"connections": data.get("connections") or {}, "pages": data.get("pages") or []}
+    return {"connections": data.get("connections") or {}, "pages": _with_builtins(data.get("pages") or [])}
 
 
 def secrets() -> dict:
@@ -129,6 +141,13 @@ def validate(data: dict) -> dict:
     pages, seen = [], set()
     for p in data.get("pages") or []:
         pid = str(p.get("id") or "")
+        if p.get("builtin") or pid in BUILTIN:
+            if pid not in BUILTIN or pid in seen:
+                raise ValueError(f"There's no built-in page {pid!r}.")
+            seen.add(pid)
+            pages.append({"id": pid, "builtin": True, "title": str(p.get("title") or BUILTIN[pid]).upper()[:30],
+                          "enabled": p.get("enabled") is not False})
+            continue
         if not ID.match(pid) or pid in seen:
             raise ValueError(f"Page id {pid!r} must be unique: lowercase letters, digits, - and _.")
         seen.add(pid)
@@ -158,7 +177,7 @@ def validate(data: dict) -> dict:
         pages.append({"id": pid, "title": str(p.get("title") or pid).upper()[:30],
                       "refresh_min": max(MIN_REFRESH, int(p.get("refresh_min") or DEFAULT_REFRESH)),
                       "enabled": p.get("enabled") is not False, "panels": panels})
-    return {"connections": conns, "pages": pages}
+    return {"connections": conns, "pages": _with_builtins(pages)}
 
 
 def save(data: dict, new_secrets: dict | None = None) -> dict:
@@ -373,7 +392,7 @@ def try_call(cid: str, call: dict, panel: dict | None = None) -> dict:
         try:
             out["panel"] = shape_panel(validate({"connections": {cid: load()["connections"][cid]},
                                                  "pages": [{"id": "x", "panels": [{**panel, "id": "x", "connection": cid}]}]}
-                                                )["pages"][0]["panels"][0], data)
+                                                )["pages"][-1]["panels"][0], data)
         except (ValueError, KeyError) as e:
             out["panel_error"] = str(e)
     return out
@@ -381,14 +400,20 @@ def try_call(cid: str, call: dict, panel: dict | None = None) -> dict:
 
 # ---------------------------------------------------------------- a page
 def page_list() -> list[dict]:
-    return [{"id": p["id"], "title": p["title"], "refresh_min": p["refresh_min"]}
-            for p in load()["pages"] if p.get("enabled") and p.get("panels")]
+    """The tabs in order: custom pages that are on and have panels, and the built-in ones (shown or hidden)."""
+    out = []
+    for p in load()["pages"]:
+        if p.get("builtin"):
+            out.append({"id": p["id"], "title": p["title"], "builtin": True, "enabled": p.get("enabled", True)})
+        elif p.get("enabled") and p.get("panels"):
+            out.append({"id": p["id"], "title": p["title"], "refresh_min": p["refresh_min"]})
+    return out
 
 
 def snapshot(pid: str, fresh: bool = False) -> dict:
     """Every panel of one page, read in parallel; the last copy while it's younger than the page's refresh."""
     data = load()
-    page = next((p for p in data["pages"] if p["id"] == pid), None)
+    page = next((p for p in data["pages"] if p["id"] == pid and not p.get("builtin")), None)
     if page is None:
         raise KeyError(f"no page {pid!r}")
     max_age = page["refresh_min"] * 60
@@ -420,7 +445,7 @@ def calls_per_day(data: dict | None = None) -> dict:
     data = data or load()
     out: dict = {}
     for p in data["pages"]:
-        if not p.get("enabled"):
+        if not p.get("enabled") or p.get("builtin"):
             continue
         for x in p["panels"]:
             out[x["connection"]] = out.get(x["connection"], 0) + round(24 * 60 / p["refresh_min"])
@@ -435,6 +460,8 @@ def keep_warm(stop: threading.Event | None = None, tick: float = 60) -> threadin
         stop.wait(20)                                     # let Jarvis finish starting
         while not stop.is_set():
             for p in page_list():
+                if p.get("builtin"):
+                    continue
                 with _lock:
                     hit = _cache.get(p["id"])
                 if hit and time.time() - hit["at"] < p["refresh_min"] * 60 - tick / 2:
