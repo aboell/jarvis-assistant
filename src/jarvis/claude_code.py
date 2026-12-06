@@ -85,6 +85,12 @@ class ToolBridge:
             if scope["type"] == "http":
                 hdrs = dict(scope.get("headers") or [])
                 if hdrs.get(b"authorization", b"").decode() != f"Bearer {token}":
+                    # read the request first: closing with its body unread resets the connection on
+                    # Windows, and the caller sees "connection aborted" instead of the 401
+                    while True:
+                        msg = await receive()
+                        if msg.get("type") != "http.request" or not msg.get("more_body"):
+                            break
                     await send({"type": "http.response.start", "status": 401,
                                 "headers": [(b"content-type", b"text/plain")]})
                     await send({"type": "http.response.body", "body": b"unauthorized"})
