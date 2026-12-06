@@ -669,7 +669,8 @@ class WebServer:
         from .. import pages
 
         try:
-            snap = await asyncio.to_thread(pages.snapshot, request.query.get("id", ""), request.query.get("fresh") == "1")
+            snap = await asyncio.to_thread(pages.snapshot, request.query.get("id", ""), request.query.get("fresh") == "1",
+                                           request.query.get("recheck") == "1")
         except KeyError:
             return web.json_response({"error": "no such page"}, status=404)
         return web.json_response(snap, headers={"Cache-Control": "no-store"})
@@ -707,7 +708,8 @@ class WebServer:
     async def pages_catalog(self, request):
         from .. import pages
 
-        return await self._pages_call(request, lambda b: pages.catalog(str(b.get("connection", ""))))
+        # LOAD TOOLS is a click: ask the server again, so tools added since show up
+        return await self._pages_call(request, lambda b: pages.catalog(str(b.get("connection", "")), fresh=True))
 
     async def pages_signin(self, request):
         from .. import pages

@@ -10,7 +10,7 @@ pages.json = {"connections": {id: {"type": "mcp"|"web", "name", "url", "auth", .
 panel = {"id", "title", "connection", "call": {"tool", "args"} (MCP) | {"path", "query"} (web),
          "type": "table"|"tile"|"kv"|"bars", "rows": path to the list, "columns": [{"path", "label", "format"}],
          "value": {"path", "format"} (tile), "label_path", "value_path" (bars), "group_by_day": path,
-         "sort": {"path", "desc"}, "limit", "width": "half"|"full", "place": "main"|"tiles"}
+         "sort": {"path", "desc"}, "limit", "width": "full"|"half"|"quarter", "row": 1.., "place": "main"|"tiles"}
 
 Built-in pages (HOME) sit in the same list, so their tab's name, whether it's shown and its place among the tabs
 are set in PAGES too: {"id": "home", "builtin": true, "title", "enabled"}. Their screens and settings are their
@@ -42,6 +42,8 @@ FORMATS = ("text", "number", "money", "percent", "date", "datetime", "time", "ag
 CONN_TYPES = {"mcp": ("none", "bearer", "oauth"), "web": ("none", "bearer", "header", "basic")}
 SECRET_KEYS = ("token", "password")
 ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
+SPAN = {"full": 4, "half": 2, "quarter": 1}   # a row is four quarters wide
+MAX_ROW = 50
 BUILTIN = {"home": "HOME"}          # built-in tabs that PAGES places, names and shows or hides
 
 _lock = threading.Lock()
@@ -163,7 +165,7 @@ def validate(data: dict) -> dict:
                      "call": _clean_call(x.get("call")), "type": x.get("type") if x.get("type") in TYPES else "table",
                      "rows": str(x.get("rows") or "")[:200],
                      "columns": [c for c in map(_clean_col, x.get("columns") or []) if c][:12],
-                     "width": "half" if x.get("width") == "half" else "full",
+                     "width": x.get("width") if x.get("width") in SPAN else "full",
                      "place": "tiles" if x.get("place") == "tiles" else "main",
                      "limit": max(1, min(MAX_ROWS, int(x.get("limit") or 50)))}
             if isinstance(x.get("value"), dict):
@@ -173,11 +175,35 @@ def validate(data: dict) -> dict:
                     panel[k] = str(x[k])[:200]
             if isinstance(x.get("sort"), dict) and x["sort"].get("path"):
                 panel["sort"] = {"path": str(x["sort"]["path"])[:200], "desc": bool(x["sort"].get("desc"))}
+            r = x.get("row")
+            if isinstance(r, (int, float)) and not isinstance(r, bool) and 1 <= int(r) <= MAX_ROW:
+                panel["row"] = int(r)
             panels.append(panel)
+        place_rows(panels)
         pages.append({"id": pid, "title": str(p.get("title") or pid).upper()[:30],
                       "refresh_min": max(MIN_REFRESH, int(p.get("refresh_min") or DEFAULT_REFRESH)),
                       "enabled": p.get("enabled") is not False, "panels": panels})
     return {"connections": conns, "pages": _with_builtins(pages)}
+
+
+def place_rows(panels: list) -> list:
+    """Every main-area panel gets a row. One without a row (a page saved before rows) goes on the row of the panel
+    before it while it fits, else on the next: the layout it had."""
+    prev, fill = 0, {}
+    for x in panels:
+        if x.get("place") == "tiles" or x.get("type") == "tile":
+            x.pop("row", None)
+            continue
+        span = SPAN.get(x.get("width"), 4)
+        r = x.get("row")
+        if not isinstance(r, int) or isinstance(r, bool) or not 1 <= r <= MAX_ROW:
+            r = max(prev, 1)
+            while fill.get(r, 0) + span > 4:
+                r += 1
+            r = min(r, MAX_ROW)
+        fill[r] = fill.get(r, 0) + span
+        prev = x["row"] = r
+    return panels
 
 
 def save(data: dict, new_secrets: dict | None = None) -> dict:
@@ -216,8 +242,8 @@ def _source(cid: str, conf: dict | None = None):
         return src
 
 
-def catalog(cid: str) -> dict:
-    return _source(cid).catalog()
+def catalog(cid: str, fresh: bool = False) -> dict:
+    return _source(cid).catalog(fresh=fresh)
 
 
 def start_sign_in(cid: str) -> dict:
@@ -410,8 +436,9 @@ def page_list() -> list[dict]:
     return out
 
 
-def snapshot(pid: str, fresh: bool = False) -> dict:
-    """Every panel of one page, read in parallel; the last copy while it's younger than the page's refresh."""
+def snapshot(pid: str, fresh: bool = False, recheck: bool = False) -> dict:
+    """Every panel of one page, read in parallel; the last copy while it's younger than the page's refresh.
+    recheck (the page's REFRESH, pressed by someone) also looks again at once for tools a server didn't list before."""
     data = load()
     page = next((p for p in data["pages"] if p["id"] == pid and not p.get("builtin")), None)
     if page is None:
@@ -421,6 +448,14 @@ def snapshot(pid: str, fresh: bool = False) -> dict:
         hit = _cache.get(pid)
         if hit and (time.time() - hit["at"] < (5 if fresh else max_age)):
             return hit
+    if recheck:
+        for cid in {x["connection"] for x in page["panels"]}:
+            try:
+                src = _source(cid, data["connections"].get(cid))
+            except KeyError:
+                continue
+            if hasattr(src, "recheck"):
+                src.recheck()
     panels, errors = {}, {}
     with ThreadPoolExecutor(max_workers=max(1, min(8, len(page["panels"])))) as ex:
         futs = {ex.submit(run_panel, x, data["connections"]): x["id"] for x in page["panels"]}
@@ -433,7 +468,8 @@ def snapshot(pid: str, fresh: bool = False) -> dict:
             except Exception as e:
                 errors[xid] = f"{type(e).__name__}: {str(e)[:200]}"
     snap = {"id": pid, "at": time.time(), "panels": panels, "errors": errors,
-            "layout": [{k: x.get(k) for k in ("id", "title", "type", "width", "place", "note")} for x in page["panels"]],
+            "layout": [{k: x.get(k) for k in ("id", "title", "type", "width", "row", "place", "note")}
+                       for x in place_rows([dict(x) for x in page["panels"]])],
             "title": page["title"], "refresh_min": page["refresh_min"]}
     with _lock:
         _cache[pid] = snap

@@ -86,7 +86,7 @@
   }
   function panelHtml(x, p, err) {
     const tag = p && p.type === "table" ? (p.total ?? "") : p && p.type === "bars" ? (p.total ?? "") : "";
-    return `<div class="panel pg-panel ${x.width === "half" ? "" : "pg-wide"}"><h2>${esc((x.title || "").toUpperCase())}${tag !== "" ? `<span class="tag">${esc(tag)}</span>` : ""}</h2>
+    return `<div class="panel pg-panel pg-${x.width === "half" || x.width === "quarter" ? x.width : "full"}"><h2>${esc((x.title || "").toUpperCase())}${tag !== "" ? `<span class="tag">${esc(tag)}</span>` : ""}</h2>
       ${err ? `<div class="pg-err">Couldn't read this: ${esc(err)}</div>` : ""}${x.note ? `<div class="pg-note">${esc(x.note)}</div>` : ""}${body(p)}</div>`;
   }
   function tileHtml(x, p, err) {
@@ -101,20 +101,23 @@
     const tiles = s.layout.filter((x) => x.place === "tiles" || x.type === "tile");
     const main = s.layout.filter((x) => !(x.place === "tiles" || x.type === "tile"));
     view.querySelector(".pg-tiles").innerHTML = tiles.map((x) => tileHtml(x, s.panels[x.id], s.errors[x.id])).join("");
-    view.querySelector(".pg-grid").innerHTML = main.map((x) => panelHtml(x, s.panels[x.id], s.errors[x.id])).join("")
+    const rows = new Map();                                // each row its own line of four quarters, in row order
+    for (const x of main) { const r = x.row || 1; if (!rows.has(r)) rows.set(r, []); rows.get(r).push(x); }
+    view.querySelector(".pg-grid").innerHTML = [...rows.keys()].sort((a, b) => a - b)
+      .map((r) => `<div class="pg-row">${rows.get(r).map((x) => panelHtml(x, s.panels[x.id], s.errors[x.id])).join("")}</div>`).join("")
       || (tiles.length ? "" : `<div class="home-wait">This page has no panels yet: SETTINGS › PAGES.</div>`);
     const st = view.querySelector(".home-stamp");
     st.textContent = `READ ${new Date(s.at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
     st.title = `Read ${ago(s.at)}; it re-reads every ${s.refresh_min} minutes`;
   }
 
-  async function load(id, fresh) {
+  async function load(id, fresh, recheck) {
     if (loading[id]) return;
     loading[id] = true;
     const view = document.getElementById(`view-pg-${id}`);
     if (view && (fresh || !snaps[id])) view.querySelector(".home-stamp").textContent = "READING…";
     try {
-      snaps[id] = await J.api(`/api/pages/data?id=${encodeURIComponent(id)}${fresh ? "&fresh=1" : ""}`);
+      snaps[id] = await J.api(`/api/pages/data?id=${encodeURIComponent(id)}${fresh ? "&fresh=1" : ""}${recheck ? "&recheck=1" : ""}`);
       render(id);
     } catch (e) {
       if (view && !snaps[id]) view.querySelector(".home-stamp").textContent = "COULDN'T READ IT";
@@ -151,7 +154,7 @@
           <div class="home-top"><div class="pg-tiles"></div><div class="home-top-right"><span class="home-stamp"></span>
           <button class="btn" data-pg-refresh title="Read it again now">REFRESH</button></div></div>
           <div class="pg-grid"><div class="home-wait">Reading…</div></div></section>`);
-        document.getElementById(`view-pg-${p.id}`).querySelector("[data-pg-refresh]").onclick = () => load(p.id, true);
+        document.getElementById(`view-pg-${p.id}`).querySelector("[data-pg-refresh]").onclick = () => load(p.id, true, true);   // also looks for new tools
       }
       tab.textContent = p.title;
       tab.title = `${p.title}: a page from SETTINGS › PAGES (re-read every ${p.refresh_min} min)`;

@@ -198,11 +198,38 @@
         <span class="pgb-dim">Reads it once now and shows what comes back${x.connection && !connSaved(x.connection) ? " (save the connection first)" : ""}.</span></div>
       ${shapeHtml(b, x, key)}
       ${row("SHOW AS", sel(`${b}.type`, x.type || "table", TYPES))}
-      ${row("PLACE", sel(`${b}.place`, x.place || "main", { main: "Main area", tiles: "Top row (tiles)" }, false)
-        + " " + sel(`${b}.width`, x.width || "full", { full: "Full width", half: "Half width" }, false))}
+      ${row("PLACE", sel(`${b}.place`, x.place || "main", { main: "Main area", tiles: "Top row (tiles)" }))}
+      ${isTile(x) ? "" : (() => {
+        const p = work.pages[pi], rows = placedRows(p.panels).rows, top = Math.max(0, ...rows.filter((r) => r)) + 1;
+        const opts = {}; for (let r = 1; r <= Math.min(50, top); r++) opts[r] = `Row ${r}`;
+        return row("WIDTH · ROW", sel(`${b}.width`, x.width || "full", WIDTHS)
+          + " " + `<select class="cfg-in" data-b="${b}.row" data-t="int" data-rr>${Object.entries(opts).map(([k, l]) =>
+            `<option value="${k}" ${+k === rows[xi] ? "selected" : ""}>${l}</option>`).join("")}</select>`,
+          "A row is four quarters wide: ¼ + ½ + ¼ fills one. Panels on the same row sit left to right in the order of this list.");
+      })()}
       ${kind}
       ${row("NOTE", inp(`${b}.note`, x.note, 'placeholder="optional line under the title"'))}
       ${preview}</div>`;
+  }
+
+  // rows: the same placing as the server's (pages.place_rows), so a panel without a row shows where it will go
+  const SPAN = { full: 4, half: 2, quarter: 1 }, WIDTHS = { full: "Full width", half: "½ width", quarter: "¼ width" };
+  const isTile = (x) => x.place === "tiles" || x.type === "tile";
+  function placedRows(panels) {
+    let prev = 0; const fill = {}, out = [];
+    for (const x of panels) {
+      if (isTile(x)) { out.push(null); continue; }
+      const span = SPAN[x.width] || 4;
+      let r = Number.isInteger(x.row) && x.row >= 1 && x.row <= 50 ? x.row : null;
+      if (r === null) { r = Math.max(prev, 1); while ((fill[r] || 0) + span > 4) r++; }
+      fill[r] = (fill[r] || 0) + span; prev = r; out.push(r);
+    }
+    return { rows: out, fill };
+  }
+  function rowsNote(p) {
+    const { fill } = placedRows(p.panels);
+    const over = Object.entries(fill).filter(([, n]) => n > 4).map(([r]) => r);
+    return over.length ? `<div class="pg-err">Row${over.length > 1 ? "s" : ""} ${over.join(", ")} hold${over.length > 1 ? "" : "s"} more than a full width: the last panel there drops to a line of its own.</div>` : "";
   }
 
   const moveBtns = (pi) => `<button class="cfg-link" data-pgmv="${pi}.-1" title="Move the tab left">↑</button><button class="cfg-link" data-pgmv="${pi}.1" title="Move the tab right">↓</button>`;
@@ -219,11 +246,13 @@
 
   function pageHtml(p, pi) {
     if (p.builtin) return builtinHtml(p, pi);
+    const placed = placedRows(p.panels).rows;
     const panels = p.panels.map((x, xi) => {
       const key = `${pi}.${xi}`, c = work.connections[x.connection];
       const what = c ? `${c.name || x.connection} · ${(x.call || {}).tool || (x.call || {}).path || "nothing picked"}` : "no connection";
       return `<div class="pgb-panel${open === key ? " open" : ""}"><div class="pgb-head">
-          <b>${esc(x.title || "(untitled panel)")}</b><span class="pgb-dim">${esc(TYPES[x.type] || x.type)} · ${esc(what)}</span>
+          <b>${esc(x.title || "(untitled panel)")}</b><span class="pgb-dim">${esc(TYPES[x.type] || x.type)} · ${esc(what)}${isTile(x) ? " · top row"
+            : ` · row ${placed[xi]} · ${{ full: "full", half: "½", quarter: "¼" }[x.width] || "full"}`}</span>
           <button class="cfg-link" data-edit="${key}">${open === key ? "close" : "edit"}</button>
           <button class="cfg-link" data-pmv="${pi}.${xi}.-1" title="Move up">↑</button><button class="cfg-link" data-pmv="${pi}.${xi}.1" title="Move down">↓</button>
           <button class="cfg-link danger" data-prm="${key}">remove</button></div>
@@ -234,7 +263,7 @@
       ${row("TAB NAME", inp(`pages.${pi}.title`, p.title))}
       ${row("RE-READ EVERY", inp(`pages.${pi}.refresh_min`, p.refresh_min || 15, 'type="number" data-t="num" min="5"'), "minutes (at least 5). Some servers record every read in their logs; keep it as long as you can live with.")}
       ${row("SHOWN", `<label class="cfg-switch"><input type="checkbox" data-b="pages.${pi}.enabled" data-t="check" ${p.enabled !== false ? "checked" : ""}><span>${p.enabled !== false ? "ON" : "OFF"}</span></label>`)}
-      ${panels}<button class="btn" data-addpanel="${pi}">+ PANEL</button></div>`;
+      ${panels}${rowsNote(p)}<button class="btn" data-addpanel="${pi}">+ PANEL</button></div>`;
   }
 
   // ---------------------------------------------------------------- the whole screen
@@ -287,6 +316,11 @@
       if (!el.dataset.b || !(el.tagName === "SELECT" || el.type === "checkbox")) return;
       let v = el.type === "checkbox" ? el.checked : el.value;
       if (el.dataset.t === "bool") v = v === "" ? undefined : v === "true";
+      else if (el.dataset.t === "int") {                     // a row: every panel of the page keeps the row it shows now
+        const pi = +el.dataset.b.split(".")[1], p = work.pages[pi], rows = placedRows(p.panels).rows;
+        p.panels.forEach((x, i) => { if (rows[i]) x.row = rows[i]; });
+        v = Number(v);
+      }
       else if (v === "" && /\.(call\.args\.|group_by_day|sort\.path|value\.path|label_path|value_path)/.test(el.dataset.b)) v = undefined;
       setAt(el.dataset.b, v);
       if (/\.connection$/.test(el.dataset.b)) setAt(el.dataset.b.replace(/connection$/, "call"), {});
@@ -322,7 +356,8 @@
       if (d.addpanel) {
         const p = work.pages[Number(d.addpanel)];
         const first = Object.keys(work.connections)[0] || "";
-        p.panels.push({ id: slug("panel", new Set(p.panels.map((x) => x.id))), title: "", connection: first, call: {}, type: "table", columns: [], width: "full", place: "main", limit: 50 });
+        const nextRow = Math.max(0, ...placedRows(p.panels).rows.filter((r) => r)) + 1;   // a new panel: a row of its own
+        p.panels.push({ id: slug("panel", new Set(p.panels.map((x) => x.id))), title: "", connection: first, call: {}, type: "table", columns: [], width: "full", row: Math.min(50, nextRow), place: "main", limit: 50 });
         open = `${d.addpanel}.${p.panels.length - 1}`;
         return after();
       }

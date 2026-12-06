@@ -32,6 +32,7 @@ READ_NAME = re.compile(r"^(get|list|search|find|read|report|query|fetch|describe
 CALL_TIMEOUT = 60
 MAX_BYTES = 4 * 1024 * 1024          # a web answer bigger than this is refused
 CALLBACK_PORT = 8781
+TOOLS_RECHECK = 3600                # a tool the kept list lacks is looked for again at most hourly
 
 
 class NeedsSignIn(Exception):
@@ -175,7 +176,10 @@ class MCPSource:
         self.provider = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._lock = threading.Lock()
-        self.tools: list[dict] = list(self.storage.load().get("tools") or [])
+        stored = self.storage.load()
+        self.tools: list[dict] = list(stored.get("tools") or [])
+        self._listed_at = float(stored.get("tools_at") or 0)
+        self._relist = threading.Lock()
 
     def signed_in(self) -> bool:
         if self.auth != "oauth":
@@ -237,8 +241,26 @@ class MCPSource:
 
     def refresh_tools(self) -> list[dict]:
         self.tools = self._run(self._session(self._list))
-        self.storage.save(tools=self.tools, tools_at=time.time())
+        self._listed_at = time.time()
+        self.storage.save(tools=self.tools, tools_at=self._listed_at)
         return self.tools
+
+    def recheck(self) -> None:
+        """A page's REFRESH: a tool the kept list lacks is looked for again now, not after the hour."""
+        self._listed_at = 0.0
+
+    def _read_names(self) -> set:
+        return {t["name"] for t in self.tools if is_read_tool(t)}
+
+    def _look_again(self, name: str) -> None:
+        """A tool not in the kept list (added to the server since): fetch the list again, at most hourly
+        (or at once after recheck); panels asking at the same time share one fetch."""
+        with self._relist:
+            if name in self._read_names():
+                return
+            if not self.tools or time.time() - self._listed_at >= TOOLS_RECHECK:
+                self._listed_at = time.time()             # a failed fetch waits the hour too, not every re-read
+                self.refresh_tools()
 
     def sign_in(self) -> list[dict]:
         """OAuth in the browser (SIGN IN): a fresh sign-in, keeping the app registration."""
@@ -250,9 +272,10 @@ class MCPSource:
         finally:
             self.interactive = False
 
-    def catalog(self) -> dict:
-        """For the builder: the read tools (with their inputs) and the ones left out, with why."""
-        if not self.tools:
+    def catalog(self, fresh: bool = False) -> dict:
+        """For the builder: the read tools (with their inputs) and the ones left out, with why.
+        fresh (LOAD TOOLS) asks the server again, so tools added since show up."""
+        if fresh or not self.tools:
             self.refresh_tools()
         reads = [{"name": t["name"], "description": (t.get("description") or t.get("title") or "")[:400],
                   "input": t.get("inputSchema") or {}} for t in self.tools if is_read_tool(t)]
@@ -261,10 +284,9 @@ class MCPSource:
 
     def fetch(self, call: dict):
         name = str((call or {}).get("tool") or "")
-        if name not in {t["name"] for t in self.tools if is_read_tool(t)}:
-            if not self.tools:
-                self.refresh_tools()
-            if name not in {t["name"] for t in self.tools if is_read_tool(t)}:
+        if name not in self._read_names():
+            self._look_again(name)
+            if name not in self._read_names():
                 raise PermissionError(f"{name!r} isn't one of this server's read tools; pages only read.")
         if not READ_NAME.match(name):
             raise PermissionError(f"{name!r} isn't a read.")
@@ -300,7 +322,7 @@ class WebSource:
     def signed_in(self) -> bool:
         return True
 
-    def catalog(self) -> dict:
+    def catalog(self, fresh: bool = False) -> dict:
         return {"tools": [], "skipped": []}
 
     def url_for(self, call: dict) -> str:

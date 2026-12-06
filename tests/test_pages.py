@@ -210,3 +210,65 @@ def test_home_is_a_built_in_page_placed_named_and_shown_from_pages():
     assert pages.calls_per_day() == {"api": 288}
     with pytest.raises(ValueError, match="built-in"):
         pages.validate({"connections": {}, "pages": [{"id": "garage", "builtin": True}]})
+
+
+# ---------------------------------------------------------------- tools added to a server later
+def test_a_tool_added_later_is_found_hourly_or_at_once_with_refresh(_store, monkeypatch):
+    from types import SimpleNamespace
+    src = page_sources.MCPSource("m", {"url": "https://mcp.example.com/mcp", "auth": "bearer"}, {"token": "t"}, _store)
+    offered = [{"name": "list_items", "annotations": {"readOnlyHint": True}}]
+    lists = []
+
+    def relist():                                                                # no network
+        lists.append(1)
+        src.tools = list(offered)
+        src._listed_at = page_sources.time.time()
+        return src.tools
+
+    src.refresh_tools = relist
+    src.tools, src._listed_at = list(offered), page_sources.time.time()
+    offered.append({"name": "report_new", "annotations": {"readOnlyHint": True}})
+    with pytest.raises(PermissionError):
+        src.fetch({"tool": "report_new"})                                        # listed within the hour: not yet
+    assert lists == []
+    src.recheck()                                                                # REFRESH on the page
+    monkeypatch.setattr(src, "_session", lambda fn: fn)
+    monkeypatch.setattr(src, "_run", lambda c: SimpleNamespace(content=[SimpleNamespace(text='{"ok": 1}')],
+                                                               is_error=False, structured_content=None))
+    assert src.fetch({"tool": "report_new"}) == {"ok": 1} and lists == [1]
+    src.recheck()
+    src.fetch({"tool": "report_new"})
+    assert lists == [1]                                                          # listed now: nothing to fetch
+    src._listed_at -= page_sources.TOOLS_RECHECK + 1
+    offered.append({"name": "get_other", "annotations": {"readOnlyHint": True}})
+    src.fetch({"tool": "get_other"})
+    assert lists == [1, 1]                                                       # after the hour, on its own
+    src.catalog(fresh=True)                                                      # LOAD TOOLS asks again
+    assert lists == [1, 1, 1]
+
+
+def test_page_refresh_rechecks_its_connections(monkeypatch):
+    pages.save({"connections": CONN, "pages": [page()]})
+    src = FakeSource()
+    src.rechecked = 0
+    src.recheck = lambda: setattr(src, "rechecked", src.rechecked + 1)
+    monkeypatch.setattr(page_sources, "make_source", lambda *a, **k: src)
+    pages.snapshot("ops", fresh=True)
+    assert src.rechecked == 0                                                    # the background re-read: no
+    pages._cache.clear()
+    pages.snapshot("ops", fresh=True, recheck=True)
+    assert src.rechecked == 1
+
+
+# ---------------------------------------------------------------- widths and rows
+def test_panels_take_quarter_half_or_full_width_on_numbered_rows():
+    def pn(i, **kw):
+        return page(**kw)["panels"][0] | {"id": f"p{i}", **kw}
+    old = [pn(1), pn(2, width="half"), pn(3, width="half"), pn(4, width="quarter"), pn(5)]
+    got = pages.validate({"connections": CONN, "pages": [{**page(), "panels": old}]})["pages"][-1]["panels"]
+    assert [(x["width"], x["row"]) for x in got] == [("full", 1), ("half", 2), ("half", 2), ("quarter", 3), ("full", 4)]
+    placed = [pn(1, width="quarter", row=2), pn(2, width="half", row=2), pn(3, width="quarter", row=2),
+              pn(4, row=1), pn(5, width="weird", row=99), pn(6, type="tile", row=3)]
+    got = pages.validate({"connections": CONN, "pages": [{**page(), "panels": placed}]})["pages"][-1]["panels"]
+    assert [(x["width"], x.get("row")) for x in got] == [("quarter", 2), ("half", 2), ("quarter", 2), ("full", 1),
+                                                        ("full", 3), ("full", None)]   # bad row: placed; a tile: none
