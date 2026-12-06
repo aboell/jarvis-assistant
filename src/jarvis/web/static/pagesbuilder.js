@@ -140,6 +140,15 @@
       + argsHtml(b, x);
   }
 
+  const MAX_COLS = 12;                                     // as the server keeps (pages.validate)
+  const guessFormat = (path) => /(_at|At|date|time|Time|Date)$/.test(path) ? "datetime"
+    : /(count|total|amount|n)$/i.test(path) ? "number" : /status|state/i.test(path) ? "chip" : "text";
+  const listFields = (x, key) => {                        // the fields of the list TRY IT found and the panel shows
+    const lists = (tries[key] && tries[key].lists) || [];
+    const cur = lists.find((l) => l.path === (x.rows || "")) || lists[0];
+    return cur ? cur.fields : [];
+  };
+
   function shapeHtml(b, x, key) {
     const t = tries[key];
     if (!t) return "";
@@ -151,7 +160,9 @@
     const fields = (cur ? cur.fields : []).map((f) => `<button class="pgb-chip${(x.columns || []).some((c) => c.path === f) ? " on" : ""}" data-field="${b}" data-path="${esc(f)}">${esc(f)}</button>`).join("");
     return `<div class="pgb-try">
       ${lists.length ? `<div class="pgb-sub">WHICH LIST (or object) TO SHOW</div><div class="pgb-chips">${listBtns}</div>` : `<div class="pgb-dim">No lists or fields in this answer.</div>`}
-      ${fields ? `<div class="pgb-sub">FIELDS: click to add or remove a column</div><div class="pgb-chips">${fields}</div>` : ""}
+      ${fields ? `<div class="pgb-sub">FIELDS: click to add or remove a column
+        <button class="cfg-link" data-allfields="${key}" title="Every field becomes a column, named as the field; then rename, move or remove them">add all as columns</button></div>
+        <div class="pgb-chips">${fields}</div>` : ""}
       <details><summary>The answer${t.cut ? " (cut short)" : ""}</summary><pre class="pgb-pre">${esc(t.sample)}</pre></details></div>`;
   }
 
@@ -329,7 +340,7 @@
       after();
     });
     root.addEventListener("click", async (e) => {
-      const d = (e.target.closest("[data-save],[data-discard],[data-addconn],[data-rmconn],[data-addpage],[data-rmpage],[data-addpanel],[data-prm],[data-pmv],[data-edit],[data-catalog],[data-try],[data-rows],[data-field],[data-coladd],[data-colrm],[data-colmv],[data-signin],[data-pgmv],[data-opensec]") || {}).dataset;
+      const d = (e.target.closest("[data-save],[data-discard],[data-addconn],[data-rmconn],[data-addpage],[data-rmpage],[data-addpanel],[data-prm],[data-pmv],[data-edit],[data-catalog],[data-try],[data-rows],[data-field],[data-allfields],[data-coladd],[data-colrm],[data-colmv],[data-signin],[data-pgmv],[data-opensec]") || {}).dataset;
       if (!d) return;
       if ("save" in d) return save();
       if ("discard" in d) { work = clone(saved); newSecrets = {}; status = ""; return render(); }
@@ -399,12 +410,24 @@
         return after(false);
       }
       if (d.rows !== undefined) { setAt(`${d.rows}.rows`, d.path); return after(); }
+      if (d.allfields) {                                  // every field a column: its name as both label and path
+        const [pi, xi] = d.allfields.split(".").map(Number), x = work.pages[pi].panels[xi];
+        const cols = x.columns || [], have = new Set(cols.map((c) => c.path));
+        const add = listFields(x, d.allfields).filter((f) => !have.has(f));
+        const room = Math.max(0, MAX_COLS - cols.length);
+        cols.push(...add.slice(0, room).map((f) => ({ path: f, label: f, format: guessFormat(f) })));
+        x.columns = cols;
+        status = add.length > room ? `Added ${room} of ${add.length} fields: a panel holds at most ${MAX_COLS} columns.`
+          : add.length ? `Added ${add.length} column${add.length === 1 ? "" : "s"}.` : "Every field is already a column.";
+        if (dirty()) status += " Not saved yet.";
+        return after(false);
+      }
       if (d.field) {
         const cols = getAt(`${d.field}.columns`) || [];
         const i = cols.findIndex((c) => c.path === d.path);
         if (i >= 0) cols.splice(i, 1);
         else {
-          const guess = /(_at|At|date|time|Time|Date)$/.test(d.path) ? "datetime" : /(count|total|amount|n)$/i.test(d.path) ? "number" : /status|state/i.test(d.path) ? "chip" : "text";
+          const guess = guessFormat(d.path);
           cols.push({ path: d.path, label: d.path.split(".").pop().replace(/([a-z])([A-Z])/g, "$1 $2").replace(/_/g, " ").toUpperCase(), format: guess });
         }
         setAt(`${d.field}.columns`, cols);
