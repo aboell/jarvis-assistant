@@ -94,7 +94,10 @@ def _session(cfg, wake: bool, ui, stop: threading.Event, ctl=None, hub=None) -> 
     in_dev = find_device(v.input_device, "input")
     out_dev = find_device(v.output_device, "output")
 
-    ui.set("thinking", "Loading voice models…")
+    from ..startup_progress import StartupProgress
+
+    progress = StartupProgress(lambda text: ui.set("thinking", text + "…"))
+    progress.step("Loading the voice models")
     with console.status("[cyan]Loading voice models (first run downloads them)...[/]"):
         speaker = Speaker(v.tts_voice, output_device=out_dev, speed=v.tts_speed, engine=v.tts_engine,
                           comma_pause=v.comma_pause)
@@ -231,6 +234,7 @@ def _session(cfg, wake: bool, ui, stop: threading.Event, ctl=None, hub=None) -> 
         console.print(f"[dim]  heard: {ans or '(nothing)'}[/]")
         return bool(ans) and bool(YES.search(ans)) and not NO.search(ans)
 
+    progress.step("Setting up the tools and connections")
     agent, memory = build(cfg, voice=True, confirm=confirm)
     agent.tools.mic, agent.tools.stt = mic, stt          # meeting notes record and transcribe with these
     if ctl is not None:
@@ -248,10 +252,15 @@ def _session(cfg, wake: bool, ui, stop: threading.Event, ctl=None, hub=None) -> 
 
         agent.on_tool = on_tool
 
-    ui.set("thinking", "Warming up…")
-    with console.status("[cyan]Warming up...[/]"):
-        agent.warm_up()                 # cache the system prompt + tools
+    with console.status("[cyan]Warming up...[/]") as status:
+        def step(text):
+            progress.step(text)
+            status.update(f"[cyan]{text}...[/]")
+
+        agent.warm_up(progress=step)    # cache the system prompt + tools
+        step("Getting the voice ready")
         speaker.synthesize("Ready.")    # first Kokoro call is slower
+    progress.done()
 
     def on_due(r):
         console.print(f"\n[bold magenta]⏰ Reminder:[/] {r['text']}")

@@ -417,8 +417,8 @@ How to set it up:
 2. **On this device:** `[link]` with a `name` you choose (e.g. "Home Jarvis"; the button and messages use
    it), `url` (the main Jarvis's `[remote]` address and port; a list is tried in order, e.g. the VPN address
    and the home address), and `key`.
-3. **Turn it on:** **LINK TO <NAME>** at the top of the INTELLIGENCE panel. It shows once `[link]` is set
-   and is remembered across restarts. It reads **<NAME> OFFLINE** while the main Jarvis can't be reached;
+3. **Turn it on:** **LINK TO <NAME>** at the top of the INTELLIGENCE panel. It shows once `[link]` is set.
+   Every start begins unlinked: turn it on again when you want it. It reads **<NAME> OFFLINE** while the main Jarvis can't be reached;
    once linked, the link reconnects by itself.
 
 Remote Jarvis (`[llm.remote_jarvis]`) is a different thing: it only borrows another Jarvis's AI and keeps

@@ -187,19 +187,16 @@ class Link:
 
     # ------------------------------------------------------------ switching it on and off
     def attach(self, agent) -> None:
-        """The agent is ready: link again if LINK TO ... was on when this Jarvis last stopped."""
+        """The agent is ready. LINK TO ... always starts off: linking is a choice made each time (in the HUD,
+        or by voice), never picked up from the last run."""
         self.agent = agent
         agent.link = self
         self.fs_source = saved("link_fs", "local") if saved("link_fs") in ("local", "link") else "local"
         if self.active:                    # LINK was switched on before the agent was ready: its tools now
             threading.Thread(target=self.apply_tools, daemon=True, name="link-tools").start()
-        elif saved("linked", False) and self.configured:
-            threading.Thread(target=self.set_active, args=(True, False), daemon=True, name="link-on").start()
 
-    def set_active(self, on: bool, remember: bool = True) -> None:
-        on = bool(on) and self.configured
-        if remember:
-            save("linked", on)
+    def set_active(self, on: bool, remember: bool = False) -> None:
+        on = bool(on) and self.configured          # not remembered: a restart starts unlinked
         if on == self.active:
             return
         self.active = on

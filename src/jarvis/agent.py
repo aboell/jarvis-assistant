@@ -416,18 +416,40 @@ class Agent:
             log.warning("AI server re-warm failed: %s", e)
             return last
 
-    def warm_up(self) -> None:
-        """Prime the servers' prompt caches with the system prompt + tools, then keep the AI server's warm."""
+    def _answers(self, client) -> bool:
+        """Does this model server answer at all (5 s)? A stalled VPN or SSH tunnel would otherwise hold the
+        warm-up for minutes (each request waits up to the client's 120 s)."""
+        import httpx
+
+        try:
+            return httpx.get(str(client.base_url).rstrip("/") + "/models", timeout=5).status_code == 200
+        except Exception:  # noqa: BLE001
+            return False
+
+    def warm_up(self, progress=None) -> None:
+        """Prime the servers' prompt caches with the system prompt + tools, then keep the AI server's warm.
+        progress(text) is told each step ("Warming up the AI server (qwen3) (1 of 3)") for the HUD."""
         from datetime import date
 
+        say = progress or (lambda text: None)
+        n = len(self.backends) + bool(self.claude) + bool(self.chatgpt)
+        i = 0
         for backend in self.backends:
             name = backend[0]
+            i += 1
+            label = f"the AI server ({backend[2]})" if name == "primary" else f"the fallback model ({backend[2]})"
             # Warm every backend so a fallback is ready the moment it's needed.
             if name == "primary":
                 busy = self._primary_busy_elsewhere()
                 if busy:
                     log.warning("Not warming the AI server: %s", busy)
                     continue
+            say(f"Checking {label} ({i} of {n})")
+            if not self._answers(backend[1]):
+                log.warning("Not warming %s: it doesn't answer", label)
+                say(f"Skipped {label}: it doesn't answer ({i} of {n})")
+                continue
+            say(f"Warming up {label} ({i} of {n})")
             try:
                 self._warm(backend, self._warm_prefixes() if name == "primary" else [(self.voice, False)])
                 if name == "primary":
@@ -448,11 +470,15 @@ class Agent:
         if self.backends and self.cfg.llm.ollama_context:
             self.start_keep_warm()
         if self.claude:
+            i += 1
+            say(f"Starting Claude ({i} of {n})")
             try:
                 self.claude.warm(self._system_prompt())  # starts the process; sends nothing
             except Exception as e:
                 log.warning("Claude warm-up failed: %s", e)
         if self.chatgpt:
+            i += 1
+            say(f"Starting ChatGPT ({i} of {n})")
             try:
                 self.chatgpt.warm(self._system_prompt())    # starts the tool bridge; sends nothing
             except Exception as e:

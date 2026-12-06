@@ -133,8 +133,8 @@ def run_text(cfg) -> None:
     watcher = ReminderWatcher(memory, on_due)
     watcher.start()
 
-    with console.status("[cyan]Warming up the model...[/]"):
-        agent.warm_up()
+    with console.status("[cyan]Warming up the model...[/]") as status:
+        agent.warm_up(progress=lambda text: status.update(f"[cyan]{text}...[/]"))
     console.print(f"[bold cyan]{name}[/] online (model: {cfg.llm.model}"
                   + (f", fallback: {cfg.llm.fallback.get('model')}" if cfg.llm.fallback.get("model") else "")
                   + "). "

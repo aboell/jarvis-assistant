@@ -33,6 +33,10 @@ def _text_session(cfg, ctl: Controller, hub: Hub, server: WebServer, stop: threa
     from ..cli import _show_tool, build
     from ..memory import ReminderWatcher
 
+    from ..startup_progress import StartupProgress
+
+    progress = StartupProgress(lambda text: hub.publish({"type": "state", "status": "thinking", "detail": text + "…"}))
+    progress.step("Setting up the tools and connections")
     agent, memory = build(cfg, voice=False, confirm=ctl.ask_confirm)
     ctl.agent = agent
     agent.mode = ctl.mode
@@ -47,8 +51,8 @@ def _text_session(cfg, ctl: Controller, hub: Hub, server: WebServer, stop: threa
     _wire_status_helpers(server, agent)
     if ctl.link is not None:
         ctl.link.attach(agent)
-    hub.publish({"type": "state", "status": "thinking", "detail": "Warming up…"})
-    agent.warm_up()
+    agent.warm_up(progress=progress.step)
+    progress.done()
     def on_due(r):
         hub.publish({"type": "reminder", "text": r["text"]})
         hub.publish({"type": "announce", "kind": "reminder", "text": f"Reminder: {r['text']}"})   # linked devices

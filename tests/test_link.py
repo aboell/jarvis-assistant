@@ -252,12 +252,22 @@ def test_link_switch_and_files_source_are_remembered(monkeypatch):
     monkeypatch.setattr(lk, "apply_tools", lambda: None)
     ctl.update({"linked": True, "fs_source": "link"})
     assert lk.active and lk.fs_source == "link"
-    assert link_mod.saved("linked") is True and link_mod.saved("link_fs") == "link"
+    assert link_mod.saved("link_fs") == "link"                          # the FILESYSTEM choice is kept
     sent = []
     monkeypatch.setattr(lk, "answer_confirm", lambda cid, ans: sent.append((cid, ans)) or True)
     assert ctl.answer_confirm("link:c9", True) and sent == [("c9", True)]
     ctl.update({"linked": False})
-    assert not lk.active and link_mod.saved("linked") is False and link_mod.saved("link_fs") == "link"
+    assert not lk.active and link_mod.saved("link_fs") == "link"
+
+
+def test_a_restart_starts_unlinked(monkeypatch):
+    lk, _ = make_link()
+    link_mod.save("linked", True)                      # what an older version remembered
+    turned_on = []
+    monkeypatch.setattr(lk, "set_active", lambda *a, **k: turned_on.append(a))
+    lk.attach(SimpleNamespace(tools=None))
+    time.sleep(0.2)
+    assert turned_on == [] and not lk.active
 
 
 def test_not_configured_link_has_no_button():
