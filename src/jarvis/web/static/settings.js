@@ -15,6 +15,7 @@
   // guided set-up from HOME > + ADD DEVICES: {key, section, field, title, how, command, result, focus}
   let guide = null;
   let readonly = false;               // showing the LINKED Jarvis's settings (read-only)
+  const PAGES = "\u0000pages";         // SETTINGS > PAGES (not a config.toml section)
   const linkedBtn = $("cfg-linked");
   function showLinkedBtn(L) {
     const ok = !!(L && L.linked && L.online && L.settings);
@@ -88,7 +89,9 @@
     const q = search.value.trim().toLowerCase();
     const list = sections().filter((s) => !q || s.key.toLowerCase().includes(q) || (s.help || "").toLowerCase().includes(q)
       || s.fields.some((f) => f.key.toLowerCase().includes(q) || (f.help || "").toLowerCase().includes(q)));
-    nav.innerHTML = list.map((s) => `<button class="cfg-nav-item${s.key === current ? " active" : ""}${s.present ? "" : " absent"}"
+    const pagesItem = readonly ? "" : `<button class="cfg-nav-item cfg-nav-pages${current === PAGES ? " active" : ""}" data-pages
+        title="Build your own tabs from a server or web API, without code">PAGES <i>your own tabs</i></button>`;
+    nav.innerHTML = pagesItem + list.map((s) => `<button class="cfg-nav-item${s.key === current ? " active" : ""}${s.present ? "" : " absent"}"
         data-key="${esc(s.key)}" style="padding-left:${10 + Math.max(0, s.parts.length - 1) * 14}px"
         title="${esc(s.present ? s.key || "settings outside any section" : "Not set up — click to see it and add it")}">
         ${esc(s.parts.length ? s.parts[s.parts.length - 1] : "general")}${s.array ? " <i>[ ]</i>" : ""}${s.present ? "" : " <i>+</i>"}</button>`).join("")
@@ -164,6 +167,10 @@
   }
 
   function renderBody() {
+    if (current === PAGES) {                   // SETTINGS > PAGES: the page builder (pagesbuilder.js)
+      if (readonly) current = null;
+      else { J.pagesBuilder.render(body); return; }
+    }
     renderForm();
     if (readonly) {                 // the linked Jarvis's settings: look, don't touch
       const who = (J.linkState && J.linkState.name) || "the linked Jarvis";
@@ -409,6 +416,13 @@
 
   // ---------------------------------------------------------------- wiring
   nav.addEventListener("click", (e) => {
+    if (e.target.closest("[data-pages]")) {
+      if (rawMode) toggleRaw();
+      current = PAGES;
+      renderNav(); renderBody();
+      body.scrollTop = 0;
+      return;
+    }
     const b = e.target.closest("[data-key]");
     if (!b) return;
     current = b.dataset.key;

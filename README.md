@@ -907,6 +907,35 @@ and Disney syncs", "sync everything" start those profiles minimized in the backg
 the syncs go?" reads each profile's last run and result; a run Jarvis started posts
 "SyncBack: Movie sync finished." on the HUD when it ends. Works from the car app too.
 
+### Your own pages (SETTINGS › PAGES)
+
+Build a tab of your own without code: **SETTINGS › PAGES** (first in the list).
+
+1. **+ CONNECTION**: where the data comes from.
+   - **MCP server**: its streamable HTTP address, with no sign-in, a bearer token, or **OAuth** (SAVE, then
+     **SIGN IN** opens the server's sign-in page in the browser; the tokens refresh on their own).
+   - **Web API**: an address that answers JSON, with no sign-in, a bearer token, an API key header, or a
+     username and password.
+2. **+ PAGE**: the tab's name and how often it's read again (every 15 minutes by default, 5 at the least).
+3. **+ PANEL**: pick the connection, then a tool (MCP) or a path and query (web), and fill in its arguments.
+   **TRY IT** reads it once and shows what came back: pick the list to show, click the fields you want as
+   columns, choose how each is shown (time, "2 h ago", money, a status chip...), and see the preview. A panel
+   can be a table (optionally grouped under TODAY / YESTERDAY by a date field, sorted, limited), a tile in the
+   top row (one number), a key / value list, or a bar list.
+4. **SAVE PAGES**: the tab appears at once, before SETTINGS, and refreshes in the background.
+
+Arguments can hold dates that move with the day: `{today}` and `{midnight_yesterday}` (local midnight),
+`{now}`, `{date}` (YYYY-MM-DD), `{days_ago:7}`, `{hours_ago:12}`.
+
+**Read only.** An MCP server's tools are offered only when the server marks them read-only *and* their names are
+reads (`get_`, `list_`, `report_`, `search_`...); any other is refused when called. Web connections only GET.
+The builder lists the tools it left out and says why, and shows about how many reads a day each connection gets
+(some servers record every read in their logs).
+
+Kept on this PC in `data/pages/`: `pages.json` (the connections and pages), `secrets.json` (tokens, passwords
+and API keys, never sent to the HUD) and each OAuth sign-in. A panel keeps only the fields you chose. Pages are
+this PC's own: a linked device doesn't see them.
+
 ## Adding a tool
 
 Write a function, then register it in a module under `src/jarvis/tools/`:

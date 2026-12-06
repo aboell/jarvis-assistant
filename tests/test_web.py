@@ -159,3 +159,41 @@ def test_list_folder_for_the_smaller_items(tmp_path):
             fs.list_folder(str(root / "big.bin"))
     finally:
         fs.set_allowed([])
+
+
+def test_pages_endpoints_save_list_and_refuse_other_origins():
+    import urllib.error
+
+    hub = Hub()
+    ctl = Controller(hub, voice_enabled=False)
+    srv = WebServer(load_config(), hub, ctl, port=_free_port())
+    srv.start()
+    base, tok = srv.url.rstrip("/"), srv.token
+    try:
+        assert _req(base + "/api/pages", tok) == {"pages": []}
+        data = {"connections": {"api": {"type": "web", "name": "Example", "url": "https://api.example.com", "auth": "bearer"}},
+                "pages": [{"id": "ops", "title": "Ops", "refresh_min": 15, "panels": [
+                    {"id": "p1", "title": "Items", "connection": "api", "call": {"path": "/items"}, "rows": "items",
+                     "columns": [{"path": "name", "label": "NAME"}]}]}]}
+        assert _req(base + "/api/pages/config", tok, {"data": data, "secrets": {"api": {"token": "s3cret"}}}) == {"ok": True}
+        assert _req(base + "/api/pages", tok)["pages"] == [{"id": "ops", "title": "OPS", "refresh_min": 15}]
+        got = _req(base + "/api/pages/config", tok)
+        assert "s3cret" not in json.dumps(got) and got["connections"]["api"]["secrets_set"]["token"] is True
+        assert got["calls_per_day"] == {"api": 96}
+        bad = json.loads(json.dumps(data))
+        bad["connections"]["api"]["url"] = "file:///x"
+        try:
+            _req(base + "/api/pages/config", tok, {"data": bad})
+            raise AssertionError("expected 400")
+        except urllib.error.HTTPError as e:
+            assert e.code == 400 and "http" in json.loads(e.read())["error"]
+        req = urllib.request.Request(base + "/api/pages/config", data=json.dumps({"data": data}).encode(),
+                                     headers={"Content-Type": "application/json", "X-Jarvis-Token": tok,
+                                              "Origin": "http://evil.example"})
+        try:
+            urllib.request.urlopen(req, timeout=10)
+            raise AssertionError("expected 403")
+        except urllib.error.HTTPError as e:
+            assert e.code == 403
+    finally:
+        srv.stop()

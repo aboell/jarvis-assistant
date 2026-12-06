@@ -110,6 +110,12 @@ class WebServer:
             home_view.keep_warm(self._home)
         except ImportError:
             pass
+        try:   # custom pages (SETTINGS > PAGES): each read in the background at its own interval
+            from .. import pages
+
+            pages.keep_warm()
+        except Exception:
+            log.warning("custom pages couldn't start", exc_info=True)
 
     def _run(self) -> None:
         loop = asyncio.new_event_loop()
@@ -167,6 +173,13 @@ class WebServer:
             web.post("/api/home/add", self.home_add_post),
             web.post("/api/home/check", self.home_check_post),
             web.post("/api/home/accounts", self.home_accounts_post),
+            web.get("/api/pages", self.pages_list),
+            web.get("/api/pages/data", self.pages_data),
+            web.get("/api/pages/config", self.pages_config_get),
+            web.post("/api/pages/config", self.pages_config_post),
+            web.post("/api/pages/catalog", self.pages_catalog),
+            web.post("/api/pages/signin", self.pages_signin),
+            web.post("/api/pages/try", self.pages_try),
             web.static("/static", STATIC),
         ])
         self._runner = web.AppRunner(app, access_log=None)
@@ -644,6 +657,68 @@ class WebServer:
             return web.json_response({"ok": False, "error": str(e)}, status=400)
         res["can_restart"] = restart.available()
         return web.json_response(res)
+
+    # ------------------------------------------------------------ custom pages (SETTINGS > PAGES)
+    async def pages_list(self, request):
+        from .. import pages
+
+        return web.json_response({"pages": await asyncio.to_thread(pages.page_list)},
+                                 headers={"Cache-Control": "no-store"})
+
+    async def pages_data(self, request):
+        from .. import pages
+
+        try:
+            snap = await asyncio.to_thread(pages.snapshot, request.query.get("id", ""), request.query.get("fresh") == "1")
+        except KeyError:
+            return web.json_response({"error": "no such page"}, status=404)
+        return web.json_response(snap, headers={"Cache-Control": "no-store"})
+
+    async def pages_config_get(self, request):
+        from .. import pages
+
+        data = await asyncio.to_thread(pages.for_hud)
+        data["calls_per_day"] = pages.calls_per_day(data)
+        return web.json_response(data, headers={"Cache-Control": "no-store"})
+
+    async def pages_config_post(self, request):
+        from .. import pages
+
+        if not self._origin_ok(request):
+            return web.json_response({"error": "forbidden"}, status=403)
+        body = await request.json()
+        try:
+            await asyncio.to_thread(pages.save, body.get("data") or {}, body.get("secrets") or {})
+        except (ValueError, TypeError) as e:
+            return web.json_response({"ok": False, "error": str(e)}, status=400)
+        self.hub.publish({"type": "pages"})
+        return web.json_response({"ok": True})
+
+    async def _pages_call(self, request, fn):
+        if not self._origin_ok(request):
+            return web.json_response({"error": "forbidden"}, status=403)
+        body = await request.json()
+        try:
+            return web.json_response(await asyncio.to_thread(fn, body))
+        except Exception as e:  # noqa: BLE001 - shown in the builder
+            log.info("pages builder: %s: %s", type(e).__name__, e)
+            return web.json_response({"error": f"{type(e).__name__}: {str(e)[:300]}"}, status=400)
+
+    async def pages_catalog(self, request):
+        from .. import pages
+
+        return await self._pages_call(request, lambda b: pages.catalog(str(b.get("connection", ""))))
+
+    async def pages_signin(self, request):
+        from .. import pages
+
+        return await self._pages_call(request, lambda b: pages.start_sign_in(str(b.get("connection", ""))))
+
+    async def pages_try(self, request):
+        from .. import pages
+
+        return await self._pages_call(request, lambda b: pages.try_call(str(b.get("connection", "")), b.get("call") or {},
+                                                                        b.get("panel")))
 
     async def restart_post(self, request):
         from .. import restart

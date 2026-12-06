@@ -74,6 +74,7 @@
     });
   }
   document.querySelectorAll(".tab").forEach(bindTab);
+  J.bindTab = bindTab;                            // tabs added later: custom pages (pages.js)
   function restoreView() {
     let v = null;
     try { v = sessionStorage.getItem("jarvis-view"); } catch (_) {}
@@ -81,6 +82,7 @@
     if (b && !b.classList.contains("active")) b.click();
   }
   setTimeout(restoreView, 0);
+  J.restoreView = restoreView;
   $("brand-name").textContent = (J.name || "JARVIS").toUpperCase();
   const NAME = J.name || "Jarvis";                // the assistant's name, for text shown here
 
@@ -1136,6 +1138,7 @@
         break;
       case "tool": addTool(ev); break;
       case "notice": addMsg("notice", ev.text, ev); break;
+      case "pages": window.dispatchEvent(new CustomEvent("jarvis:pages")); break;   // saved in SETTINGS > PAGES
       case "reminder": addMsg("reminder", ev.text, ev); if (!ev.replay) toast("REMINDER", ev.text); break;
       case "mail": {
         const line = `New email on ${ev.account} from ${ev.from}: ${ev.subject}`;
