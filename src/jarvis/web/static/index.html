@@ -265,8 +265,18 @@
       <div class="fs-top">
         <div class="crumbs" id="crumbs"></div>
         <span class="legend" id="fs-meta"></span>
+        <form class="fs-find-box" id="fs-find-form" role="search">
+          <input class="cfg-in" id="fs-find-q" type="text" placeholder="Find a file by name   /" spellcheck="false" autocomplete="off" aria-label="Find a file or folder by name">
+        </form>
       </div>
       <div id="fs-chart"><div class="fs-status" id="fs-status"><div><div class="big">STANDING BY</div>Pick a volume or folder to map it.</div></div>
+        <div class="fs-preview fs-list" id="fs-find" role="dialog" aria-label="Find a file by name" hidden>
+          <div class="pv-head">
+            <div><b id="ff-name"></b><span id="ff-meta"></span></div>
+            <div class="fl-tools"><button type="button" class="btn" id="ff-close" title="Close (Esc)">✕ CLOSE</button></div>
+          </div>
+          <div class="fl-body" id="ff-body"></div>
+        </div>
         <div class="fs-preview" id="fs-preview" role="dialog" aria-label="File preview" hidden>
           <div class="pv-head">
             <div><b id="pv-name"></b><span id="pv-meta"></span></div>

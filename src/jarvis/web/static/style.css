@@ -120,6 +120,14 @@ main { position: relative; z-index: 1; height: calc(100% - 58px); }
 .fl-table tbody tr:hover td { background: rgba(53, 227, 255, .08); }
 .fl-table tr.shown td { opacity: .55; }
 .fl-bar { display: block; height: 2px; margin-top: 3px; background: rgba(53, 227, 255, .45); }
+.fs-find-box { flex: 0 1 300px; min-width: 170px; margin-left: auto; }
+.fs-find-box .cfg-in { width: 100%; padding: 5px 10px; }
+.ff-dir { display: block; margin-top: 2px; color: var(--dim); font-family: var(--mono); font-size: 10.5px; }
+.ff-table tr.ff-sep td { cursor: default; color: var(--dim); letter-spacing: .2em; font-size: 10px; background: rgba(53, 227, 255, .04); }
+.ff-table tr.ff-sep:hover td { background: rgba(53, 227, 255, .04); }
+.ff-map { padding: 2px 8px; font-size: 10px; }
+.ff-table td.nm { min-width: 240px; }
+#fs-find .pv-head b { word-break: normal; overflow-wrap: anywhere; }
 .fl-empty { padding: 30px; text-align: center; color: var(--dim); letter-spacing: .2em; font-size: 11px; }
 .pv-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
 .pv-head b { display: block; color: #fff; font-size: 14px; word-break: break-all; }

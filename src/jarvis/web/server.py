@@ -48,10 +48,12 @@ class WebServer:
         # instant maps from the file index (summed in the background)
         self.fsmap = FsMap(str(cfg.db_path.parent / "file_index.db"), fs._allowed)
         self.fsmap.start()
+        self.finder = None
         try:   # let Jarvis's file tools drive the HUD's FILESYSTEM view
             from ..tools import files as file_tools
 
             file_tools.map_provider = self.fsmap.tree
+            self.finder = file_tools.NameFinder(str(cfg.db_path.parent / "file_index.db"))   # the search box
             file_tools.view_listeners.append(lambda p: hub.publish({"type": "fs_show", "path": p}))
         except ImportError:
             pass
@@ -152,6 +154,7 @@ class WebServer:
             web.get("/api/fs/scan/{job}", self.fs_job),
             web.get("/api/fs/preview", self.fs_preview),
             web.get("/api/fs/list", self.fs_list),
+            web.get("/api/fs/find", self.fs_find),
             web.get("/api/fs/image", self.fs_image),
             web.get("/api/fs/clip", self.fs_clip),
             web.get("/api/config", self.config_get),
@@ -1009,6 +1012,12 @@ class WebServer:
         """A folder's own files and folders (what a map's "N smaller items" stands for)."""
         return web.json_response(await self._preview_call(
             lambda p: fs.list_folder(p, size_of=self.fsmap.folder_size), request))
+
+    async def fs_find(self, request):
+        """Files and folders by name from the file index, close spellings too (the FILESYSTEM search box)."""
+        if self.finder is None:
+            return web.json_response({"items": [], "error": "File search isn't available."})
+        return web.json_response(await asyncio.to_thread(self.finder.find, request.query.get("q", "")))
 
     async def fs_preview(self, request):
         return web.json_response(await self._preview_call(preview.describe, request))

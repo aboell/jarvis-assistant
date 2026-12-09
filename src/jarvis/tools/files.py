@@ -294,6 +294,7 @@ class NameIndex:
                 CREATE INDEX IF NOT EXISTS files_root ON files(root);
                 CREATE INDEX IF NOT EXISTS files_mtime ON files(mtime);
                 CREATE INDEX IF NOT EXISTS files_ext_mtime ON files(ext, mtime);
+                CREATE INDEX IF NOT EXISTS files_name ON files(name);
                 CREATE TABLE IF NOT EXISTS meta(root TEXT PRIMARY KEY, built REAL, count INTEGER);
             """)
             # Trigram text index over paths: any 3+ letter fragment is found in milliseconds.
@@ -410,6 +411,174 @@ class NameIndex:
         with self._db() as db:
             rows = db.execute(sql, args + [limit]).fetchall()
         return [{"path": p, "size": s, "mtime": m, "is_dir": bool(d)} for p, s, m, d in rows]
+
+
+# ---------------------------------------------------------------- find as you type (FILESYSTEM search box)
+FIND_LIMIT = 60          # results shown
+FIND_CAP = 3000          # exact matches read before ranking (the newest first)
+CLOSE_NAMES = 80         # distinct close spellings looked up
+
+
+def _osa(a: str, b: str, cap: int) -> int:
+    """Edits between a and b (insert, delete, change, swap two neighbours); cap + 1 once it's more than cap."""
+    if abs(len(a) - len(b)) > cap:
+        return cap + 1
+    prev2: list[int] = []
+    prev = list(range(len(b) + 1))
+    for i in range(1, len(a) + 1):
+        cur = [i] + [0] * len(b)
+        for j in range(1, len(b) + 1):
+            v = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] != b[j - 1]))
+            if i > 1 and j > 1 and a[i - 1] == b[j - 2] and a[i - 2] == b[j - 1]:
+                v = min(v, prev2[j - 2] + 1)
+            cur[j] = v
+        if min(cur) > cap:
+            return cap + 1
+        prev2, prev = prev, cur
+    return prev[-1]
+
+
+def _allow(word: str) -> int:
+    """Typos forgiven in a word: none up to 3 letters, 1 up to 5, else 2."""
+    return 0 if len(word) <= 3 else 1 if len(word) <= 5 else 2
+
+
+def _closeness(words: list[str], name: str) -> int | None:
+    """Total typos for every word to be found in the name (a word inside it costs 0), or None if one isn't."""
+    toks = None
+    total = 0
+    for w in words:
+        if w in name:
+            continue
+        cap = _allow(w)
+        if not cap:
+            return None
+        if toks is None:
+            toks = re.findall(r"[^\W_]+", name)
+        best = cap + 1
+        for t in toks:
+            if t[0] != w[0]:              # a typo is rarely the first letter: compare only names starting alike
+                continue
+            best = min(best, _osa(w, t, cap), _osa(w, t[:len(w)], cap) if len(t) > len(w) else cap + 1)
+            if best == 0:
+                break
+        if best > cap:
+            return None
+        total += best
+    return total
+
+
+class NameFinder:
+    """Files and folders by name for the HUD's search box, from the file index: names holding every word come
+    first (straight from the trigram index, milliseconds); then, while there's room, close spellings
+    ("invocie" finds invoice.pdf), from the index's distinct names kept in memory and re-read after a rebuild."""
+
+    def __init__(self, db_path: str):
+        self.db_path = db_path
+        self._names: list[str] = []
+        self._built: tuple = ()
+        self._lock = threading.Lock()
+
+    def _db(self):
+        return sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True, timeout=30)
+
+    @staticmethod
+    def _allowed(path: str) -> bool:
+        return any(_within(path, a) for a in fs._allowed)
+
+    def _roots(self, db) -> list[str]:
+        return [r for (r,) in db.execute("SELECT root FROM meta") if "\x00" not in r
+                and (self._allowed(r) or any(_within(a, r) for a in fs._allowed))]
+
+    def _distinct(self, db) -> list[str]:
+        built = tuple(db.execute("SELECT root, built FROM meta ORDER BY root").fetchall())
+        with self._lock:
+            if built != self._built:
+                t0 = time.time()
+                self._names = [n for (n,) in db.execute("SELECT DISTINCT name FROM files") if n]
+                self._built = built
+                log.info("file finder: %d names read in %.1fs", len(self._names), time.time() - t0)
+            return self._names
+
+    @staticmethod
+    def _items(db, frm: str, where: list[str], args: list, roots: list[str], cap: int) -> list[dict]:
+        where = where + ["files.root IN (%s)" % ",".join("?" * len(roots))]
+        sql = (f"SELECT files.path, files.size, files.mtime, files.is_dir FROM {frm} WHERE {' AND '.join(where)} "
+               "ORDER BY files.mtime DESC LIMIT ?")
+        return [{"name": os.path.basename(p), "path": p, "dir": bool(d), "size": None if d else s, "mtime": m}
+                for p, s, m, d in db.execute(sql, args + list(roots) + [cap])]
+
+    def _exact(self, db, words: list[str], roots: list[str]) -> list[dict]:
+        def esc(w: str) -> str:
+            return "%" + w.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+        long_words = [w for w in words if len(w) >= 3]       # 3+ letters go through the trigram index
+        if long_words:
+            frm, where, args = ("fts JOIN files ON files.rowid = fts.rowid",
+                                ["fts.path LIKE ?" for _ in long_words], [f"%{w}%" for w in long_words])
+        else:
+            frm, where, args = "files", [], []
+        where += ["files.name LIKE ? ESCAPE '\\'" for _ in words]
+        args += [esc(w) for w in words]
+        return self._items(db, frm, where, args, roots, FIND_CAP)
+
+    def _close(self, db, words: list[str], roots: list[str], limit: int) -> list[dict]:
+        if not any(_allow(w) for w in words):
+            return []
+        grams = []
+        for w in words:
+            gs = {w[i:i + 2] for i in range(len(w) - 1)}
+            grams.append((gs, _allow(w), max(1, (len(gs) + 1) // 2)))
+        scored = []
+        for nm in self._distinct(db):
+            # quick filter: at least half of each word's letter pairs are in the name
+            if all(w in nm or (cap and sum(g in nm for g in gs) >= need) for w, (gs, cap, need) in zip(words, grams)):
+                d = _closeness(words, nm)
+                if d is not None and d > 0:
+                    scored.append((d, len(nm), nm))
+        if not scored:
+            return []
+        scored.sort()
+        best = {nm: d for d, _, nm in scored[:CLOSE_NAMES]}
+        items = self._items(db, "files", ["files.name IN (%s)" % ",".join("?" * len(best))], list(best), roots,
+                            limit * 3)
+        for i in items:
+            i["close"] = best.get(i["name"].lower(), 9)
+        items.sort(key=lambda i: (i["close"], -(i["mtime"] or 0)))
+        return items
+
+    def find(self, query: str, limit: int = FIND_LIMIT) -> dict:
+        words = [w for w in re.split(r"\s+", (query or "").strip().lower()) if w][:6]
+        out = {"query": query, "items": [], "found": 0, "close": 0}
+        if len("".join(words)) < 2:
+            return out
+        db = self._db()
+        try:
+            roots = self._roots(db)
+            if not roots:
+                return {**out, "building": True}
+            phrase = " ".join(words)
+
+            def tier(i):
+                nm = i["name"].lower()
+                stem = os.path.splitext(nm)[0]
+                return (0 if phrase in (nm, stem) else 1 if nm.startswith(phrase) else 2 if phrase in nm else 3,
+                        -(i["mtime"] or 0))
+
+            exact = sorted((i for i in self._exact(db, words, roots) if self._allowed(i["path"])), key=tier)
+            out["found"] = len(exact)
+            out["capped"] = len(exact) >= FIND_CAP
+            items = exact[:limit]
+            if len(items) < limit:
+                seen = {os.path.normcase(i["path"]) for i in items}
+                close = [i for i in self._close(db, words, roots, limit)
+                         if os.path.normcase(i["path"]) not in seen and self._allowed(i["path"])]
+                out["close"] = len(close)
+                items += close[:limit - len(items)]
+        finally:
+            db.close()
+        out["items"] = items
+        return out
 
 
 # ---------------------------------------------------------------- tools

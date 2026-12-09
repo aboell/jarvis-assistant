@@ -152,3 +152,45 @@ def test_file_explorer_only_when_asked_for():
     reg.turn_actions, reg.turn_text = [], "Open File Explorer."
     reg.run("open_app", {"name": "file explorer"})
     assert ran == ["file explorer"]
+
+
+def test_name_finder_exact_names_first_then_close_spellings(tmp_path):
+    root = tmp_path / "root"
+    (root / "Taxes").mkdir(parents=True)
+    for n in ["Invoice 2025.pdf", "invoice-old.pdf", "My Invoice.txt", "Budget.xlsx", "photos-2024.zip", "notes.txt"]:
+        (root / "Taxes" / n).write_text("x")
+    (root / "Invoices").mkdir()
+    fs.set_allowed([str(root)])
+    db = str(tmp_path / "idx.db")
+    files.NameIndex(db).build(str(root))
+    f = files.NameFinder(db)
+
+    out = f.find("invoice")
+    names = [i["name"] for i in out["items"]]
+    assert set(names[:3]) == {"Invoice 2025.pdf", "invoice-old.pdf", "Invoices"}   # names starting with it
+    assert names[3] == "My Invoice.txt" and len(names) == 4 and out["close"] == 0
+    folder = next(i for i in out["items"] if i["name"] == "Invoices")
+    assert folder["dir"] and folder["size"] is None
+
+    assert [i["name"] for i in f.find("invoice 2025")["items"]] == ["Invoice 2025.pdf"]   # every word in the name
+
+    typo = f.find("invocie")                              # swapped letters: close spellings
+    assert typo["found"] == 0 and typo["close"] >= 3
+    assert "Invoice 2025.pdf" in [i["name"] for i in typo["items"]] and all(i["close"] for i in typo["items"])
+    assert [i["name"] for i in f.find("budgte")["items"]] == ["Budget.xlsx"]
+    assert [i["name"] for i in f.find("phto")["items"]] == ["photos-2024.zip"]
+    assert f.find("zzqxw")["items"] == [] and f.find("x")["items"] == []
+
+    fs.set_allowed([str(root / "Taxes")])                 # only what's still allowed
+    assert "Invoices" not in [i["name"] for i in f.find("invoice")["items"]]
+
+    empty = str(tmp_path / "empty.db")
+    files.NameIndex(empty)
+    assert files.NameFinder(empty).find("invoice")["building"] is True
+
+
+def test_close_spelling_rules():
+    assert files._osa("invocie", "invoice", 2) == 1      # a swap is one typo
+    assert files._closeness(["recipt"], "receipt.pdf") == 1
+    assert files._closeness(["cat"], "car.txt") is None   # short words must match exactly
+    assert files._closeness(["xudget"], "budget.xlsx") is None   # the first letter must match

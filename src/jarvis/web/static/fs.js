@@ -284,6 +284,75 @@
   }, true);
   J.fsPreview = preview;
 
+  // ------------------------------------------------------------------ find a file by name (the whole file index)
+  const fd = { req: 0, timer: 0, items: [] };
+  function closeFind() { fd.req++; clearTimeout(fd.timer); $("fs-find").hidden = true; }
+  function folderOf(p) {
+    const i = Math.max(p.lastIndexOf("\\"), p.lastIndexOf("/"));
+    let f = i > 0 ? p.slice(0, i) : p.slice(0, 1);
+    if (/^[A-Za-z]:$/.test(f)) f += "\\";
+    return f;
+  }
+  async function runFind() {
+    clearTimeout(fd.timer);
+    const q = $("fs-find-q").value.trim();
+    if (q.length < 2) { closeFind(); return; }
+    const my = ++fd.req, body = $("ff-body");
+    $("fs-find").hidden = false;
+    $("ff-name").textContent = `Finding "${q}"`;
+    if (!fd.items.length) body.innerHTML = `<div class="fl-empty"><div class="spinner"></div>SEARCHING THE FILE INDEX</div>`;
+    let out;
+    try {
+      const r = await fetch(`/api/fs/find?q=${encodeURIComponent(q)}`, { headers: { "X-Jarvis-Token": J.token } });
+      if (!r.ok) throw new Error(await r.text());
+      out = await r.json();
+    } catch (e) { if (my === fd.req) { fd.items = []; body.innerHTML = `<div class="fl-empty">${esc(e.message)}</div>`; } return; }
+    if (my !== fd.req) return;
+    fd.items = out.items || [];
+    const close = fd.items.filter((i) => i.close).length, exact = fd.items.length - close;
+    $("ff-name").textContent = fd.items.length ? `Files and folders named like "${q}"` : `Nothing named like "${q}"`;
+    $("ff-meta").textContent = out.building ? "The file index is still being built; try again shortly."
+      : (out.found ? `${out.capped ? "Over " : ""}${out.found.toLocaleString()} found` : "No exact name matches")
+        + (exact < (out.found || 0) ? ` · the best ${exact} shown` : "")
+        + (close ? ` · ${close} close spelling${close === 1 ? "" : "s"}` : "") + " · names only, from the file index";
+    if (!fd.items.length) {
+      body.innerHTML = `<div class="fl-empty">${out.building ? "THE FILE INDEX IS STILL BEING BUILT" : "NOTHING MATCHES — TRY FEWER OR SHORTER WORDS"}</div>`;
+      return;
+    }
+    const when = (t) => (t ? new Date(t * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "");
+    let sep = false;
+    body.innerHTML = `<table class="fl-table ff-table"><thead><tr><th>NAME</th><th class="num">SIZE</th><th class="num">MODIFIED</th><th></th></tr></thead><tbody>` +
+      fd.items.map((i, n) => {
+        const head = i.close && !sep ? ((sep = true), `<tr class="ff-sep"><td colspan="4">CLOSE SPELLINGS</td></tr>`) : "";
+        return head + `<tr data-n="${n}" title="${esc(i.path)}">
+          <td class="nm">${i.dir ? "▸" : "▫"} ${esc(i.name)}<span class="ff-dir">${esc(folderOf(i.path))}</span></td>
+          <td class="num">${i.dir ? "folder" : fmt(i.size || 0)}</td><td class="num">${when(i.mtime)}</td>
+          <td class="num"><button type="button" class="btn ff-map" data-map="${n}" title="Map the folder it's in">MAP FOLDER</button></td></tr>`;
+      }).join("") + `</tbody></table>`;
+    body.querySelectorAll("tbody tr[data-n]").forEach((tr) => tr.addEventListener("click", (e) => {
+      const i = fd.items[+tr.dataset.n];
+      if (e.target.closest("[data-map]")) { closeFind(); startScan(folderOf(i.path)); return; }
+      if (i.dir) { closeFind(); startScan(i.path); }                 // a folder: map it
+      else preview({ name: i.name, path: i.path, size: i.size, file: true });
+    }));
+  }
+  $("fs-find-q").addEventListener("input", () => {
+    clearTimeout(fd.timer);
+    if ($("fs-find-q").value.trim().length < 2) { closeFind(); return; }
+    fd.timer = setTimeout(runFind, 250);
+  });
+  $("fs-find-form").addEventListener("submit", (e) => { e.preventDefault(); runFind(); });
+  $("ff-close").addEventListener("click", closeFind);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && $("fs-preview").hidden && $("fs-list").hidden && !$("fs-find").hidden) {
+      e.stopImmediatePropagation(); closeFind();
+    } else if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey && $("view-fs").classList.contains("active")
+               && !/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || "")
+               && !(document.activeElement && document.activeElement.isContentEditable)) {
+      e.preventDefault(); $("fs-find-q").focus(); $("fs-find-q").select();
+    }
+  }, true);
+
   // ------------------------------------------------------------------ shared
   function hierarchy() {
     return d3.hierarchy(data.root, (d) => d.children && d.children.length ? d.children : null)
