@@ -63,6 +63,7 @@ class HomeBrand:
     start: Callable | None = None              # (driver, ctx) -> None: custom startup instead of watch/start
     scenes: bool = False                       # "scene" on its devices goes to the driver (not Lutron scenes)
     reload_every: int = 3600                   # seconds between device-list reads (0 = never again)
+    reauth: str = ""                           # where the HUD can sign it in again ("SETTINGS > home > nest")
 
     def enabled(self, home_cfg: dict) -> bool:
         conf = home_cfg.get(self.key)
@@ -207,11 +208,16 @@ def signin_command(b: HomeBrand) -> str:
     return m.group(0) if m else b.setup
 
 
+def signin_how(b: HomeBrand) -> str:
+    """How to sign a brand in again: its HUD button when it has one, else the command."""
+    return f"RE-AUTHORIZE in {b.reauth}" if b.reauth else signin_command(b)
+
+
 def problem_text(b: HomeBrand, down: dict) -> str:
     """A few words for the HOME tile and the model: what's wrong, since when, and the fix."""
     since = time.strftime("%b %d %H:%M", time.localtime(down.get("since") or time.time()))
-    why = {"signin": f"the sign-in has expired; sign in again: {signin_command(b)}",
-           "signedout": f"signed out; sign in again: {signin_command(b)}",
+    why = {"signin": f"the sign-in has expired; sign in again: {signin_how(b)}",
+           "signedout": f"signed out; sign in again: {signin_how(b)}",
            "refused": "the service answered but refused the connection (blocked on its side)",
            "no_answer": "the service isn't answering",
            }.get(down.get("why"), f"isn't working ({down.get('detail') or 'unknown error'})")
@@ -222,8 +228,10 @@ def spoken(b: HomeBrand, down: dict | None) -> str:
     t = b.title
     if down is None:
         return f"The {t} is reachable again."
-    return {"signin": f"The {t} sign-in has expired, so I can't reach it. Sign in again to reconnect it.",
-            "signedout": f"The {t} is signed out, so I can't reach it. Sign in again to reconnect it.",
+    again = ("Use re-authorize in Settings, under " + b.reauth.split(">", 1)[-1].strip().replace(" > ", ", ")
+             + ", to reconnect it." if b.reauth else "Sign in again to reconnect it.")
+    return {"signin": f"The {t} sign-in has expired, so I can't reach it. {again}",
+            "signedout": f"The {t} is signed out, so I can't reach it. {again}",
             "refused": f"The {t} service is refusing my connection, so I can't reach it right now.",
             "no_answer": f"The {t} service isn't answering, so I can't reach it right now.",
             }.get(down.get("why"), f"The {t} isn't working right now, so I can't reach it.")
@@ -332,16 +340,18 @@ def check(key: str, home_cfg: dict) -> dict:
         return {"ok": False, "step": "settings", "message": f"The settings didn't work: {type(e).__name__}: {e}"[:300]}
     if not signed_in(driver):
         return {"ok": False, "step": "signin", "command": cmd,
-                "message": (f"Settings saved. Now sign in: run {cmd} in a terminal in the Jarvis folder, then CHECK "
-                            "again." if cmd else f"Not signed in yet: {b.setup}.")}
+                "message": (f"Settings saved. Now sign in: RE-AUTHORIZE in {b.reauth}, then CHECK again." if b.reauth
+                            else f"Settings saved. Now sign in: run {cmd} in a terminal in the Jarvis folder, then "
+                            "CHECK again." if cmd else f"Not signed in yet: {b.setup}.")}
     try:
         if callable(getattr(driver, "load", None)):
             driver.load()
         names = [d.name for d in list(getattr(driver, "devices", None) or [])]
     except Exception as e:
         why = classify(e)
-        msg = {"signin": "The sign-in was refused or has expired" + (f": run {cmd} again." if cmd else
-                                                                      ": check the key or token you entered."),
+        msg = {"signin": "The sign-in was refused or has expired" + (
+                   f": RE-AUTHORIZE in {b.reauth}." if b.reauth else f": run {cmd} again." if cmd else
+                   ": check the key or token you entered."),
                "refused": "The service answered but refused the connection (blocked on its side).",
                "no_answer": "The service didn't answer: check the address and that this PC can reach it.",
                }.get(why, f"It didn't work: {type(e).__name__}: {e}")

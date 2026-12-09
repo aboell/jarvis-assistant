@@ -5,9 +5,13 @@ Setup (one time; see README "Home devices"):
      Smart Device Management API enabled.
   2. https://console.nest.google.com/device-access: a project (Google charges a one-time $5) using that client.
   3. config.toml:   [home.nest]  project_id = "...", client_id = "...", client_secret = "...", units = "F"
-  4. Sign in:       .venv\\Scripts\\python -m jarvis.tools.nest auth
+  4. Sign in:       RE-AUTHORIZE NEST in SETTINGS > home > nest (in a browser on this PC), or
+                    .venv\\Scripts\\python -m jarvis.tools.nest auth
      (opens Google's consent page, catches the answer on localhost:8089, keeps the refresh token in
      data/home/nest_token.json)
+
+While the Google Cloud OAuth consent screen is in "Testing", Google ends the sign-in after 7 days; publishing
+it ("In production") stops that. Signing in again is the same button.
 
 Then: "what's the temperature inside?", "set the heat to 70", "turn the thermostat down 2 degrees",
 "switch to eco", "run the fan for 15 minutes", "turn the heat off".
@@ -17,7 +21,9 @@ from __future__ import annotations
 
 import json
 import logging
+import html
 import re
+import secrets
 import sys
 import threading
 import time
@@ -34,6 +40,8 @@ TOKEN_FILE = PROJECT_ROOT / "data" / "home" / "nest_token.json"
 API = "https://smartdevicemanagement.googleapis.com/v1"
 SCOPE = "https://www.googleapis.com/auth/sdm.service"
 REDIRECT = "http://localhost:8089/"
+SIGNIN_SECONDS = 600                        # how long a sign-in waits for Google's answer
+PORT = 8089                                 # REDIRECT's port
 T = "sdm.devices.traits."
 
 
@@ -83,10 +91,17 @@ class Nest:
             self._token, self._expires = r["access_token"], time.time() + int(r.get("expires_in", 3600))
             return self._token
 
-    def auth_url(self) -> str:
-        return (f"https://nestservices.google.com/partnerconnections/{self.project}/auth?" + urllib.parse.urlencode({
-            "redirect_uri": REDIRECT, "access_type": "offline", "prompt": "consent", "client_id": self.client_id,
-            "response_type": "code", "scope": SCOPE}))
+    def forget(self) -> None:
+        """A new sign-in was saved: drop the access token made from the old one."""
+        with self._lock:
+            self._token, self._expires = "", 0.0
+
+    def auth_url(self, state: str = "") -> str:
+        q = {"redirect_uri": REDIRECT, "access_type": "offline", "prompt": "consent", "client_id": self.client_id,
+             "response_type": "code", "scope": SCOPE}
+        if state:
+            q["state"] = state
+        return f"https://nestservices.google.com/partnerconnections/{self.project}/auth?" + urllib.parse.urlencode(q)
 
     def exchange(self, code: str) -> None:
         r = self._post_form("https://oauth2.googleapis.com/token", {
@@ -234,42 +249,130 @@ class Nest:
                 "cool, heat-cool, off); off; eco (on/off); fan (minutes, or off).")
 
 
-# ---------------------------------------------------------------- one-time sign-in
-def _auth() -> None:
+# ---------------------------------------------------------------- signing in
+def signed_in_since() -> str:
+    """The day the saved sign-in was made ("" when there's none)."""
+    try:
+        return json.loads(TOKEN_FILE.read_text()).get("created", "")
+    except (OSError, ValueError):
+        return ""
+
+
+def _missing(conf: dict) -> list[str]:
+    return [k for k in ("project_id", "client_id", "client_secret") if not conf.get(k)]
+
+
+def _listener(state: str, got: dict):
+    """localhost:8089, where Google sends the browser back after the sign-in page. Only an answer carrying this
+    sign-in's state is taken. OSError when the port is in use."""
     import http.server
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            q = {k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).items()}
+            if "code" not in q and "error" not in q:          # e.g. the browser asking for a favicon
+                self.send_response(404)
+                self.end_headers()
+                return
+            ours = q.get("state") == state
+            if ours:
+                got.update(q)
+            msg = ("Signed in. You can close this tab." if ours and "code" in q else
+                   "Sign-in didn't complete: " + q.get("error", "no code") if ours else
+                   "This answer isn't from the sign-in that's waiting; start it again.")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(f"<h2>{html.escape(_name())}: {html.escape(msg)}</h2>".encode())
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.HTTPServer(("127.0.0.1", PORT), Handler)
+    srv.timeout = 2
+    return srv
+
+
+def _wait(srv, got: dict, seconds: int = SIGNIN_SECONDS) -> None:
+    deadline = time.time() + seconds
+    try:
+        while "code" not in got and "error" not in got and time.time() < deadline:
+            srv.handle_request()
+    finally:
+        srv.server_close()
+
+
+class SignIn:
+    """RE-AUTHORIZE NEST (SETTINGS > home > nest): Google's sign-in page in a browser on this PC, its answer
+    caught on localhost:8089, the new sign-in saved. One at a time; status is what the page shows."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self.status: dict = {"state": "idle"}
+
+    def begin(self, conf: dict, on_done=None) -> str:
+        """Start waiting for Google's answer; the sign-in page's address. One already waiting is reused.
+        NestError for missing settings, OSError when localhost:8089 is taken."""
+        missing = _missing(conf)
+        if missing:
+            raise NestError(f"Fill in {', '.join(missing)} in [home.nest] and SAVE first.")
+        with self._lock:
+            if self.status.get("state") == "waiting":
+                return self.status["url"]
+            nest, state, got = Nest(conf), secrets.token_urlsafe(16), {}
+            srv = _listener(state, got)
+            url = nest.auth_url(state)
+            self.status = {"state": "waiting", "url": url, "started": time.time()}
+        threading.Thread(target=self._run, args=(nest, srv, got, on_done), daemon=True, name="nest-signin").start()
+        return url
+
+    def _run(self, nest, srv, got, on_done) -> None:
+        ok = False
+        try:
+            _wait(srv, got)
+            if "code" not in got:
+                raise NestError(f"Google's sign-in was cancelled ({got['error']})." if "error" in got else
+                                f"Google's sign-in wasn't finished within {SIGNIN_SECONDS // 60} minutes.")
+            nest.exchange(got["code"])
+            ok = True
+            names = [d.name for d in nest.load()]
+            msg = (f"Signed in. Thermostats: {', '.join(names)}." if names else
+                   "Signed in, but this Google account has no thermostats in the Device Access project.")
+        except Exception as e:  # noqa: BLE001
+            log.warning("nest sign-in: %s", e)
+            msg = (f"Signed in, but reading the thermostats failed: {e}" if ok else str(e))[:300]
+        with self._lock:
+            self.status = {"state": "done" if ok else "failed", "ok": ok, "message": msg, "finished": time.time()}
+        if ok and on_done:
+            try:
+                on_done()
+            except Exception:  # noqa: BLE001
+                log.exception("nest sign-in: reconnecting")
+
+
+SIGNIN = SignIn()
+
+
+def _auth() -> None:
     import webbrowser
 
     from ..config import load_config
 
     conf = load_config().raw.get("home", {}).get("nest", {})
-    missing = [k for k in ("project_id", "client_id", "client_secret") if not conf.get(k)]
+    missing = _missing(conf)
     if missing:
         sys.exit(f"Fill in [home.nest] {', '.join(missing)} in config.toml first.")
     nest = Nest(conf)
-    got: dict = {}
-
-    class Handler(http.server.BaseHTTPRequestHandler):
-        def do_GET(self):
-            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-            got.update({k: v[0] for k, v in q.items()})
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html")
-            self.end_headers()
-            ok = "code" in got
-            self.wfile.write((f"<h2>{_name()}: " + ("Signed in. You can close this tab." if ok else
-                              "Sign-in didn't complete: " + got.get("error", "no code")) + "</h2>").encode())
-
-        def log_message(self, *a):
-            pass
-
-    srv = http.server.HTTPServer(("127.0.0.1", 8089), Handler)
+    state, got = secrets.token_urlsafe(16), {}
+    try:
+        srv = _listener(state, got)
+    except OSError:
+        sys.exit("localhost:8089 is in use (a sign-in from SETTINGS may be waiting). Finish or close it first.")
+    url = nest.auth_url(state)
     print("Opening Google's sign-in page. Choose the Google account that owns the Nest thermostat,")
-    print("allow access to the thermostat, and approve. If no browser opens, visit:\n" + nest.auth_url())
-    webbrowser.open(nest.auth_url())
-    deadline = time.time() + 600
-    while "code" not in got and "error" not in got and time.time() < deadline:
-        srv.timeout = 5
-        srv.handle_request()
+    print("allow access to the thermostat, and approve. If no browser opens, visit:\n" + url)
+    webbrowser.open(url)
+    _wait(srv, got)
     if "code" not in got:
         sys.exit("No sign-in received: " + got.get("error", "timed out"))
     nest.exchange(got["code"])
@@ -289,6 +392,7 @@ BRAND = HomeBrand(
     title="Google Nest thermostat",
     summary="temperature, setpoint, mode",
     setup="a Device Access project (one-time $5) in SETTINGS > home > nest, then python -m jarvis.tools.nest auth",
+    reauth="SETTINGS > home > nest",
     needs="project_id",
     connect=lambda conf, ctx: Nest(conf),
     kinds={"thermostat": {"thermostat", "temperature", "heat", "heating", "furnace", "cooling", "ac", "hvac"}},

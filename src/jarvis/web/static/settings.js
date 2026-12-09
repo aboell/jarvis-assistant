@@ -248,6 +248,11 @@
         <span class="cfg-help">Asks the AI servers ${esc(J.name || "Jarvis")} is using now (the saved settings) about their models: size, context, memory, tools.</span>
         <div class="mi-list" id="cfg-models-out"></div></div>`;
     }
+    if (sec.key === "home.nest") {
+      html += `<div class="cfg-models cfg-reauth"><button class="btn primary" data-nest-signin>RE-AUTHORIZE NEST</button>
+        <span class="cfg-help" id="cfg-nest-out">Opens Google's sign-in page in this PC's browser; choose the account that owns the thermostat and allow access.</span>
+        <p class="cfg-help cfg-reauth-note">Signed out every 7 days? Google does that while the OAuth consent screen (Google Cloud) is in Testing: publishing it ("In production") keeps the sign-in.</p></div>`;
+    }
     if (sec.array) {
       html += v.map((item, n) => `<div class="cfg-item"><div class="cfg-item-head"><b>${esc(item.name || item.label || item.address || `#${n + 1}`)}</b>
           <button class="cfg-link danger" data-rmitem="${n}">remove</button></div>${tableFields(item, sec, sec.parts)}</div>`).join("");
@@ -258,6 +263,47 @@
     }
     body.innerHTML = html;
     wire(sec);
+  }
+
+  // ---------------------------------------------------------------- RE-AUTHORIZE NEST (SETTINGS > home > nest)
+  let nestTimer = null;
+  function nestShow(st) {
+    const out = $("cfg-nest-out");
+    if (!out || !st) return;
+    if (st.state === "waiting") {
+      out.innerHTML = `WAITING FOR GOOGLE… finish the sign-in in the browser tab that opened${st.url ? ` (didn't open? <a href="${esc(st.url)}" target="_blank" rel="noopener">open it</a>)` : ""}.`;
+      out.className = "cfg-help";
+      return;
+    }
+    const just = st.state === "done" || st.state === "failed";
+    const now = st.account === "ok" ? `Signed in${st.since ? ` since ${esc(st.since)}` : ""}.`
+      : st.account === "noaccess" ? `⚠ ${esc(st.problem)}` : st.account === "signin" ? "Not signed in yet." : "";
+    out.innerHTML = just ? `${st.ok ? "✓" : "✗"} ${esc(st.message)}` : now;
+    out.className = `cfg-help ${just ? (st.ok ? "good" : "bad") : st.account === "noaccess" ? "bad" : ""}`;
+  }
+  async function nestPoll(url) {
+    clearTimeout(nestTimer);
+    let st;
+    try { st = await J.api("/api/home/nest/signin"); } catch { return; }
+    if (url && st.state === "waiting") st.url = url;
+    nestShow(st);
+    if (st.state === "waiting" && $("cfg-nest-out")) nestTimer = setTimeout(() => nestPoll(url), 2000);
+  }
+  function wireNest() {
+    const btn = body.querySelector("[data-nest-signin]");
+    nestPoll();
+    btn.onclick = async () => {
+      if (isDirty()) { flash("SAVE your changes first: the sign-in uses the saved settings.", "warn"); return; }
+      btn.disabled = true;
+      try {
+        const r = await J.api("/api/home/nest/signin", {});
+        if (!r.ok) { $("cfg-nest-out").textContent = `✗ ${r.error}`; $("cfg-nest-out").className = "cfg-help bad"; return; }
+        nestShow({ state: "waiting", url: r.url });
+        nestPoll(r.url);
+      } catch (e) {
+        $("cfg-nest-out").textContent = `✗ Couldn't start the sign-in (${e.message}).`;
+      } finally { btn.disabled = false; }
+    };
   }
 
   function blank(sec) {
@@ -320,6 +366,7 @@
       if (!arr.length) { const parent = getAt(sec.parts.slice(0, -1)); delete parent[sec.parts[sec.parts.length - 1]]; }
       changed();
     });
+    if (body.querySelector("[data-nest-signin]")) wireNest();
     const models = body.querySelector("[data-models]");
     if (models) {
       showModels();                                   // keep the last check across redraws

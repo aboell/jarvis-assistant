@@ -830,6 +830,9 @@ select.cfg-in { width: auto; }
 /* model details (modelinfo.js): SETUP's AI step and SETTINGS > llm > CHECK AI MODELS */
 .cfg-models { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 4px 0 16px; }
 .cfg-models .cfg-help { margin: 0; flex: 1 1 260px; }
+.cfg-reauth .cfg-help.good { color: var(--good, #4dffa6); }
+.cfg-reauth .cfg-help.bad { color: var(--bad, #ff5c7a); }
+.cfg-reauth .cfg-reauth-note { flex-basis: 100%; opacity: .75; }
 .mi-list { flex-basis: 100%; display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(300px, 440px)); }
 .mi { border: 1px solid var(--line); padding: 10px 12px; display: grid; gap: 3px; font-size: 12px; min-width: 0; }
 .mi-title { font-size: 11px; letter-spacing: .16em; color: var(--cyan); margin-bottom: 4px; }

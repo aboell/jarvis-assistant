@@ -176,6 +176,8 @@ class WebServer:
             web.post("/api/home/add", self.home_add_post),
             web.post("/api/home/check", self.home_check_post),
             web.post("/api/home/accounts", self.home_accounts_post),
+            web.post("/api/home/nest/signin", self.nest_signin_post),
+            web.get("/api/home/nest/signin", self.nest_signin_get),
             web.get("/api/pages", self.pages_list),
             web.get("/api/pages/data", self.pages_data),
             web.get("/api/pages/config", self.pages_config_get),
@@ -583,6 +585,54 @@ class WebServer:
             res["message"] += " Restart to start using it." if key not in self._home_running() else ""
         res["accounts"] = home_scan.accounts(home)
         return web.json_response(res)
+
+    async def nest_signin_post(self, request):
+        """RE-AUTHORIZE NEST (SETTINGS > home > nest): open Google's sign-in page in this PC's browser and wait
+        on localhost:8089 for its answer. Only from this PC: that's where Google sends the browser back."""
+        import webbrowser
+
+        from ..tools import nest
+
+        if not self._origin_ok(request):
+            return web.json_response({"error": "forbidden"}, status=403)
+        if request.remote not in ("127.0.0.1", "::1"):
+            return web.json_response({"ok": False, "error": "Re-authorize from a browser on the PC running "
+                                      f"{self.cfg.assistant.name}: Google sends its answer to localhost there."})
+        home = await asyncio.to_thread(self._home_saved)
+        try:
+            url = await asyncio.to_thread(nest.SIGNIN.begin, home.get("nest") or {}, self._nest_signed_in)
+        except nest.NestError as e:
+            return web.json_response({"ok": False, "error": str(e)})
+        except OSError:
+            return web.json_response({"ok": False, "error": "localhost:8089 is in use (is python -m "
+                                      "jarvis.tools.nest auth running in a terminal?). Close it and try again."})
+        opened = await asyncio.to_thread(webbrowser.open_new_tab, url)
+        return web.json_response({"ok": True, "url": url, "opened": bool(opened)})
+
+    async def nest_signin_get(self, request):
+        """The sign-in in progress (or the last one), and whether the thermostat is signed in now."""
+        from ..tools import home_brands, nest
+
+        st = {k: v for k, v in nest.SIGNIN.status.items() if k != "url"}
+        home = await asyncio.to_thread(self._home_saved)
+        st["account"], st["problem"] = await asyncio.to_thread(home_brands.account_state, "nest", home)
+        st["since"] = nest.signed_in_since()
+        if st.get("ok") and "nest" not in self._home_running():
+            st["message"] += " Restart to start using it."
+        return web.json_response(st)
+
+    def _nest_signed_in(self) -> None:
+        """A new Nest sign-in was saved: the running thermostat uses it and reads its device list again."""
+        try:
+            home, _ = self._home()
+        except Exception:  # noqa: BLE001
+            return
+        drv = (getattr(home, "drivers", None) or {}).get("nest") if home is not None else None
+        if drv is None:
+            return
+        drv.forget()
+        home._retry.pop("nest", None)
+        home._loaded.pop("nest", None)
 
     async def home_accounts_post(self, request):
         """The cloud accounts and whether each is set up, from the saved settings (+ ADD DEVICES)."""

@@ -394,3 +394,51 @@ def test_open_url_opens_only_web_addresses(monkeypatch):
     for bad in ("file:///C:/Windows/System32/calc.exe", "javascript:alert(1)", "https://", "https://a b.com", ""):
         assert call(bad)["ok"] is False
     assert opened == ["https://connect-pat.lgthinq.com"]
+
+
+def test_nest_reauthorize_signs_in_and_reconnects(monkeypatch, tmp_path):
+    """RE-AUTHORIZE NEST: the answer with this sign-in's state is taken (another is ignored), the token is
+    saved, and the running driver is told. No Google: exchange and load are stand-ins."""
+    import socket
+    import time
+    import urllib.parse
+    import urllib.request
+
+    from jarvis.tools import home_brands, nest
+
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    monkeypatch.setattr(nest, "PORT", port)
+    monkeypatch.setattr(nest, "TOKEN_FILE", tmp_path / "nest_token.json")
+    codes = []
+    monkeypatch.setattr(nest.Nest, "exchange", lambda self, code: (codes.append(code),
+                        nest.TOKEN_FILE.write_text('{"refresh_token": "r", "created": "2026-12-09"}')))
+    monkeypatch.setattr(nest.Nest, "load", lambda self: [type("D", (), {"name": "Hallway thermostat"})()])
+    done = []
+    si = nest.SignIn()
+    try:
+        si.begin({"project_id": "p", "client_id": "c"})
+        assert False, "missing client_secret should be refused"
+    except nest.NestError as e:
+        assert "client_secret" in str(e)
+    url = si.begin({"project_id": "p", "client_id": "c", "client_secret": "s"}, lambda: done.append(1))
+    q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query))
+    assert q["state"] and q["redirect_uri"] == nest.REDIRECT and q["access_type"] == "offline"
+    assert si.begin({"project_id": "p", "client_id": "c", "client_secret": "s"}) == url     # one at a time
+    base = f"http://127.0.0.1:{port}/?"
+    body = urllib.request.urlopen(base + "code=evil&state=wrong", timeout=5).read().decode()
+    assert "start it again" in body and si.status["state"] == "waiting"
+    body = urllib.request.urlopen(base + urllib.parse.urlencode({"code": "good", "state": q["state"]}), timeout=5).read().decode()
+    assert "Signed in" in body
+    for _ in range(50):
+        if si.status["state"] != "waiting":
+            break
+        time.sleep(0.1)
+    assert si.status["state"] == "done" and si.status["ok"] and "Hallway thermostat" in si.status["message"]
+    assert codes == ["good"] and done == [1] and nest.signed_in_since() == "2026-12-09"
+
+    b = home_brands.get("nest")
+    assert "SETTINGS > home > nest" in home_brands.problem_text(b, {"why": "signin", "since": 0})
+    assert "re-authorize in Settings, under home, nest" in home_brands.spoken(b, {"why": "signin"})
