@@ -126,6 +126,15 @@ main { position: relative; z-index: 1; height: calc(100% - 58px); }
 .ff-table tr.ff-sep td { cursor: default; color: var(--dim); letter-spacing: .2em; font-size: 10px; background: rgba(53, 227, 255, .04); }
 .ff-table tr.ff-sep:hover td { background: rgba(53, 227, 255, .04); }
 .ff-map { padding: 2px 8px; font-size: 10px; }
+.fs-mark { display: inline-flex; align-items: center; border: 1px solid #ff2bd6; box-shadow: 0 0 10px rgba(255, 43, 214, .35); max-width: 260px; }
+.fs-mark[hidden] { display: none; }
+.fs-mark button { background: none; border: 0; color: #ff6fe4; cursor: pointer; font-family: var(--mono); font-size: 11px; padding: 3px 8px; }
+#fs-mark-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+#fs-mark-x { border-left: 1px solid rgba(255, 43, 214, .5); }
+.fs-mark button:hover { background: rgba(255, 43, 214, .15); }
+.toplist .row.marked .n, .fl-table tr.marked td { color: #ff6fe4; }
+.toplist .row.marked { outline: 1px solid rgba(255, 43, 214, .7); }
+.fl-table tr.marked td { background: rgba(255, 43, 214, .12); }
 .ff-table td.nm { min-width: 240px; }
 #fs-find .pv-head b { word-break: normal; overflow-wrap: anywhere; }
 .fl-empty { padding: 30px; text-align: center; color: var(--dim); letter-spacing: .2em; font-size: 11px; }

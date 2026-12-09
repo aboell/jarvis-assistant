@@ -102,6 +102,7 @@
         }
         if (this.levels > 2 && o.d === 1) o.r *= 0.85 + 0.15 * fit;
         o.color = this.opts.colorFor(o.n);
+        o.mark = this.opts.markOf ? this.opts.markOf(o.n) : 0;    // the file the search box mapped, and the way to it
         o.rgb = this._rgb(o.color);
       }
       return out;
@@ -228,6 +229,12 @@
         if (!o.parent) continue;
         const p = o.parent, depthFade = 0.3 + 0.7 * ((o.sz + 2.5) / 5);
         const on = lit.has(o);
+        if (o.mark) {                     // the way to the marked file
+          ctx.strokeStyle = this._markRgba(0.85 * depthFade);
+          ctx.lineWidth = 2.2;
+          ctx.beginPath(); ctx.moveTo(p.sx, p.sy); ctx.lineTo(o.sx, o.sy); ctx.stroke();
+          continue;
+        }
         const g = ctx.createLinearGradient(p.sx, p.sy, o.sx, o.sy);
         g.addColorStop(0, `rgba(${p.d === 0 ? "140,220,255" : p.rgb.join(",")},${(on ? 0.75 : 0.22) * depthFade})`);
         g.addColorStop(1, `rgba(${o.rgb.join(",")},${(on ? 0.9 : 0.32) * depthFade})`);
@@ -267,6 +274,11 @@
           ctx.beginPath(); ctx.ellipse(o.sx, o.sy, rr * 1.55, rr * 0.5, this.yaw * 0.6 + o.d, 0, Math.PI * 2); ctx.stroke();
           ctx.setLineDash([]);
         }
+        if (o.mark === 1 || o.mark === 2) {    // the marked file: a pulsing ring
+          ctx.strokeStyle = this._markRgba(0.95);
+          ctx.lineWidth = 2.2;
+          ctx.beginPath(); ctx.arc(o.sx, o.sy, rr + 6 + (reduced ? 0 : 2.5 * Math.sin(ts / 260)), 0, Math.PI * 2); ctx.stroke();
+        }
         if (on) {
           ctx.strokeStyle = "rgba(255,255,255,0.9)"; ctx.lineWidth = 1.2;
           ctx.beginPath(); ctx.arc(o.sx, o.sy, rr + 4, 0, Math.PI * 2); ctx.stroke();
@@ -278,17 +290,20 @@
       ctx.textAlign = "center";
       for (const o of order) {
         if (o.d === 0) continue;
-        const show = lit.has(o) || (o.d === 1 && o.sz > -0.6);
+        const marked = o.mark === 1 || o.mark === 2;
+        const show = lit.has(o) || marked || (o.d === 1 && o.sz > -0.6);
         if (!show) continue;
         const name = o.n.data.name.length > 18 ? o.n.data.name.slice(0, 17) + "…" : o.n.data.name;
-        const a = lit.has(o) ? 1 : 0.35 + 0.55 * ((o.sz + 2.5) / 5);
+        const a = lit.has(o) || marked ? 1 : 0.35 + 0.55 * ((o.sz + 2.5) / 5);
         ctx.fillStyle = `rgba(2,6,11,${0.55 * a})`;
         const w = ctx.measureText(name).width;
         ctx.fillRect(o.sx - w / 2 - 3, o.sy + o.sr + 5, w + 6, 14);
-        ctx.fillStyle = `rgba(214,243,255,${a})`;
+        ctx.fillStyle = marked ? this._markRgba(1) : `rgba(214,243,255,${a})`;
         ctx.fillText(name, o.sx, o.sy + o.sr + 16);
       }
     }
+
+    _markRgba(a) { return `rgba(${this._rgb(this.opts.mark || "#ff2bd6").join(",")},${a})`; }
 
     _canUp(o) { return !!(o.n.parent || (this.opts.canUp && this.opts.canUp(o.n))); }
 

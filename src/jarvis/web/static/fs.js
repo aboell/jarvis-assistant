@@ -29,6 +29,29 @@
     volMode();
   });
 
+  // ------------------------------------------------------------------ the file the search box mapped (MAP FOLDER)
+  // It's drawn in MARK (a colour no folder gets) in every map, with the way to it from the mapped folder.
+  const MARK = "#ff2bd6";
+  let mark = null;                  // {key, folder, name, path}
+  const pkey = (p) => String(p || "").toLowerCase().replace(/[\\/]+$/, "");
+  /** 2: the file itself · 1: the "N smaller items" group it's in · 3: a folder on the way to it · 0: none */
+  function markOf(d) {
+    if (!mark || !d || !d.data) return 0;
+    const k = pkey(d.data.path);
+    if (d.data.other) {
+      if (k !== mark.folder || !/smaller items$/.test(d.data.name)) return 0;
+      const sibs = (d.parent && d.parent.children) || [];
+      return sibs.some((c) => !c.data.other && pkey(c.data.path) === mark.key) ? 0 : 1;
+    }
+    if (k === mark.key) return 2;
+    return k && (mark.key.startsWith(k + "\\") || mark.key.startsWith(k + "/")) ? 3 : 0;
+  }
+  function setMark(item) {
+    mark = item ? { key: pkey(item.path), folder: pkey(folderOf(item.path)), name: item.name, path: item.path } : null;
+    $("fs-mark").hidden = !mark;
+    if (mark) { $("fs-mark-name").textContent = `◆ ${mark.name}`; $("fs-mark-name").title = `${mark.path} — click to preview`; }
+  }
+
   // ------------------------------------------------------------------ volumes
   async function loadRoots() {
     try {
@@ -258,10 +281,12 @@
     const head = (k, label, num) => `<th data-k="${k}" class="${num ? "num " : ""}${fl.sort === k ? "on" : ""}">${label}${fl.sort === k ? (fl.desc ? " ▾" : " ▴") : ""}</th>`;
     const when = (t) => new Date(t * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
     $("fl-body").innerHTML = `<table class="fl-table"><thead><tr>${head("name", "NAME")}${head("size", "SIZE", true)}${head("mtime", "MODIFIED", true)}</tr></thead><tbody>` +
-      rows.slice(0, 1500).map((i, n) => `<tr data-n="${n}" class="${fl.shown.has(i.name) ? "shown" : ""}" title="${esc(i.path)}">
+      rows.slice(0, 1500).map((i, n) => `<tr data-n="${n}" class="${fl.shown.has(i.name) ? "shown" : ""}${mark && pkey(i.path) === mark.key ? " marked" : ""}" title="${esc(i.path)}">
         <td class="nm">${i.dir ? "▸" : "▫"} ${esc(i.name)}<span class="fl-bar" style="width:${(100 * (i.size || 0) / max).toFixed(1)}%"></span></td>
         <td class="num">${i.size == null ? "folder" : fmt(i.size)}</td><td class="num">${when(i.mtime)}</td></tr>`).join("") +
       `</tbody></table>` + (rows.length > 1500 ? `<div class="fl-empty">THE FIRST 1,500 OF ${rows.length.toLocaleString()} — FILTER TO FIND THE REST</div>` : "");
+    const marked = $("fl-body").querySelector("tr.marked");
+    if (marked) marked.scrollIntoView({ block: "center" });
     $("fl-body").querySelectorAll("th").forEach((th) => th.addEventListener("click", () => {
       const k = th.dataset.k;
       if (fl.sort === k) fl.desc = !fl.desc; else { fl.sort = k; fl.desc = k !== "name"; }
@@ -331,7 +356,7 @@
       }).join("") + `</tbody></table>`;
     body.querySelectorAll("tbody tr[data-n]").forEach((tr) => tr.addEventListener("click", (e) => {
       const i = fd.items[+tr.dataset.n];
-      if (e.target.closest("[data-map]")) { closeFind(); startScan(folderOf(i.path)); return; }
+      if (e.target.closest("[data-map]")) { closeFind(); setMark(i); startScan(folderOf(i.path)); return; }
       if (i.dir) { closeFind(); startScan(i.path); }                 // a folder: map it
       else preview({ name: i.name, path: i.path, size: i.size, file: true });
     }));
@@ -343,6 +368,8 @@
   });
   $("fs-find-form").addEventListener("submit", (e) => { e.preventDefault(); runFind(); });
   $("ff-close").addEventListener("click", closeFind);
+  $("fs-mark-name").addEventListener("click", () => { if (mark) preview({ name: mark.name, path: mark.path, file: true }); });
+  $("fs-mark-x").addEventListener("click", () => { setMark(null); if (data) render(); });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && $("fs-preview").hidden && $("fs-list").hidden && !$("fs-find").hidden) {
       e.stopImmediatePropagation(); closeFind();
@@ -363,6 +390,8 @@
   let palette;
   function colorFor(d) {
     if (d.depth === 0) return "rgba(53,227,255,0.15)";
+    const m = markOf(d);
+    if (m === 1 || m === 2) return MARK;
     let top = d; while (top.depth > 1) top = top.parent;
     const base = d3.color(palette(top.data.name));
     if (d.data.other) return "rgba(110,140,160,0.35)";
@@ -403,7 +432,7 @@
     const kids = (node.children || []).slice(0, 14);
     const max = kids.length ? kids[0].value : 1;
     $("toplist").innerHTML = `<div class="legend" style="letter-spacing:.2em;margin-bottom:4px">LARGEST IN ${esc(node.data.name.toUpperCase())}</div>` +
-      kids.map((k, i) => `<div class="row" data-i="${i}"><span class="n">${k.data.file ? "▫" : "▸"} ${esc(k.data.name)}</span><span class="s">${fmt(k.value)}</span><span class="b" style="width:${(100 * k.value / max).toFixed(1)}%;background:${colorFor(k)}"></span></div>`).join("");
+      kids.map((k, i) => `<div class="row${[1, 2].includes(markOf(k)) ? " marked" : ""}" data-i="${i}"><span class="n">${k.data.file ? "▫" : "▸"} ${esc(k.data.name)}</span><span class="s">${fmt(k.value)}</span><span class="b" style="width:${(100 * k.value / max).toFixed(1)}%;background:${colorFor(k)}"></span></div>`).join("");
     $("toplist").querySelectorAll(".row").forEach((r) => r.addEventListener("click", () => {
       const k = kids[+r.dataset.i];
       if (k.children) zoomTo(k); else if (k.data.collapsed) startScan(k.data.path);
@@ -440,7 +469,7 @@
     if (chartType === "orbs" && window.FsOrbGraph) {
       if (!graph) {
         graph = new window.FsOrbGraph($("fs-chart"), {
-          colorFor, reduced, levels,
+          colorFor, markOf, mark: MARK, reduced, levels,
           onHover: (n, e) => showTip(e, n),
           onLeave: hideTip,
           onFocus: (n) => { focus = n; crumbs(n); list(n); inspect(n); },
@@ -486,7 +515,8 @@
     const path = g.append("g").selectAll("path").data(root.descendants().slice(1)).join("path")
       .attr("fill", (d) => colorFor(d))
       .attr("fill-opacity", (d) => (visible(d.current) ? (d.children ? 0.9 : 0.72) : 0))
-      .attr("stroke", "#02060c").attr("stroke-width", 0.6)
+      .attr("stroke", (d) => (markOf(d) ? MARK : "#02060c"))
+      .attr("stroke-width", (d) => { const m = markOf(d); return m === 1 || m === 2 ? 2.5 : m ? 1.4 : 0.6; })
       .attr("pointer-events", (d) => (visible(d.current) ? "auto" : "none"))
       .attr("d", (d) => arc(d.current))
       .style("cursor", (d) => (d.children || d.data.collapsed || d.data.other ? "pointer" : "default"))
@@ -552,7 +582,8 @@
         .attr("width", (d) => Math.max(0, d.x1 - d.x0)).attr("height", (d) => Math.max(0, d.y1 - d.y0))
         .attr("fill", (d) => (d.depth === 0 ? "rgba(6,18,30,.6)" : colorFor(real(d))))
         .attr("fill-opacity", (d) => (d.children ? 0.25 : 0.8))
-        .attr("stroke", (d) => (d.depth === 1 ? "rgba(53,227,255,.5)" : "rgba(2,6,12,.9)"))
+        .attr("stroke", (d) => (d.depth > 0 && markOf(real(d)) ? MARK : d.depth === 1 ? "rgba(53,227,255,.5)" : "rgba(2,6,12,.9)"))
+        .attr("stroke-width", (d) => { const m = d.depth > 0 ? markOf(real(d)) : 0; return m === 1 || m === 2 ? 3 : m ? 1.5 : 1; })
         .style("cursor", (d) => (d.depth > 0 && (d.children || d.data.collapsed || d.data.other) ? "pointer" : "default"))
         .on("mousemove", (e, d) => showTip(e, real(d))).on("mouseleave", hideTip)
         .on("click", (e, d) => {
