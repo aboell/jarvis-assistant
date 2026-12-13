@@ -19,6 +19,11 @@ Runs on Windows 10/11 and on Macs with Apple Silicon and macOS 14 or later. The 
 [On a Mac](#on-a-mac) for what's different. Examples below use Windows paths and commands; the Mac ones are
 in that section. Both run the same code, settings and HUD, and a Mac and a PC can link to each other.
 
+Away from the desk, the **Jarvis Auto** Android app talks to your Jarvis from your phone, from **Android
+Auto** in the car and from a **Wear OS** watch, and the sideloaded **Jarvis Helper** app brings your text
+messages in. See [Phone, car and watch apps](#phone-car-and-watch-apps-jarvis-auto). They're in testing:
+email **jarvis@andy.b-4.cc** to join.
+
 ## Install
 
 1. Install [uv](https://docs.astral.sh/uv/) and a local model server: [LM Studio](https://lmstudio.ai) (start
@@ -216,14 +221,15 @@ Intelligence panel shows whether it's reachable), or put it in the AUTO order: `
 "local"]` asks the Jarvis at home first and falls back to this computer's own setup when it can't be reached
 (away from home without the VPN). Questions go to the other Jarvis's remote conversation, so it keeps the
 thread and a read-back ("send this email?") is confirmed by saying "yes" here; actions on that computer itself
-(opening an app, music) happen there. What you said is sent as is; only addresses on your network or a VPN
+(opening an app, music) happen there, except web pages (searches, news stories, music, Gmail and Google
+Calendar pages), which open in this computer's browser. What you said is sent as is; only addresses on your network or a VPN
 are used, never the public internet.
 
 **Sharing the server GPU.** Ollama there keeps one model loaded and runs one
 request at a time, and other jobs use it too. Jarvis therefore:
 
 - checks Ollama's `/api/ps` before each request; if another model is loaded,
-  or `qwen3-coder:30b` is loaded with a different context than
+  or Jarvis's model is loaded with a different context than
   `llm.ollama_context` (someone else's job), it answers with the fallback and
   sends nothing to the server, so it never forces a reload that would disrupt
   that job;
@@ -238,8 +244,8 @@ request at a time, and other jobs use it too. Jarvis therefore:
   background. It never loads the model itself, never touches another job's model,
   and waits while a question is being answered.
 
-Server-side Ollama settings that matter for speed (in
-`/docker-compose/combined/docker-compose.yaml` on `ai`):
+Server-side Ollama settings that matter for speed (in the server's environment, e.g. its
+`docker-compose.yaml`):
 `OLLAMA_CONTEXT_LENGTH=131072` (match `llm.ollama_context`; all layers fit in
 VRAM with `OLLAMA_FLASH_ATTENTION=1` and `OLLAMA_KV_CACHE_TYPE=q8_0`) and
 `OLLAMA_KEEP_ALIVE=24h` (avoid 10–40 s cold loads).
@@ -289,6 +295,9 @@ the wait is for the *first* piece: Jarvis now speaks the opening few words
 (up to ~42 characters, at a comma or word break) on their own while the rest of
 the sentence is synthesized, cutting time-to-first-sound from up to ~2 s to
 ~0.5-0.8 s. (Kokoro on the GPU via DirectML was tested and fails on this model.)
+Phone numbers are read digit by digit ("four zero two, five five five, one two three four", not "four
+hundred two"), at the desk, in announcements and in the phone app's audio; times, prices and other numbers
+are read as usual.
 
 **Interrupting.** Say **"Hey Jarvis"** while Jarvis is talking: it stops
 mid-sentence, chimes and listens for your next request ("stop" / "never mind" /
@@ -365,7 +374,14 @@ with no tabs or address bar and its own taskbar button, which you can pin
   confirmations.
 - **Intelligence routing** — AUTO (your `[llm] order`, falling back down the list when one is busy,
   slow or unreachable), SERVER, LOCAL, and CLAUDE / CHATGPT / REMOTE JARVIS when those are set up, with the
-  live status of each. **LINK TO <NAME>** sits above them when `[link]` is set (see below).
+  live status of each (more than four choices split over two rows). **LINK TO <NAME>** sits above them
+  when `[link]` is set (see below).
+- **Header** — the tabs, STOP, COMMANDS, FOCUS, weather, link status and clock stay on one line: on a narrow
+  window the tabs move left, then the header tightens a step at a time (smaller gaps, marks instead of
+  words, less weather) rather than wrapping.
+- **COMMANDS** — a list of things to say, grouped (calendar, mail, memory, reminders, home, driving &
+  places, movies & TV, news, files, music, this PC...), so you can find what Jarvis can do without reading
+  this file.
 - **Audio** — microphone on/off (off = Jarvis isn't listening at all) with a level
   meter, and speak-replies on/off.
 - **Telemetry / agenda / weather** — CPU, RAM, GPU, VRAM, disks; today's and
@@ -383,6 +399,11 @@ with no tabs or address bar and its own taskbar button, which you can pin
   FileHistory…) shows as "system & unindexed". RESCAN does a live disk walk of
   the current folder instead (deep scan allows up to 5 minutes for whole
   drives). Deep link: `#fs=G:\Git|treemap`.
+  **Find by name:** the search box (press `/`) looks names up in the whole file index, not just the mapped
+  folder: names holding every word first (exact, then starting with it, then containing it, newest first),
+  then close spellings ("invocie" finds invoice.pdf). Click a file to preview it, a folder to map it, or
+  **MAP FOLDER** to map the folder a file is in: that file is then drawn in magenta (its orb, wedge or tile,
+  and the way to it from the mapped folder), and a chip above the map previews it or stops highlighting.
 
 ### Linking to another Jarvis (LINK TO ...)
 
@@ -459,9 +480,10 @@ read-back: Jarvis reads it back and the next request confirms or cancels it. Onl
 `in_car` is the model told to keep answers short. Home alerts ("the dryer has finished", motion, a leak)
 reach the phone through `/v1/heartbeat` as `kind: "home"` with a `category`, and
 "show me the backyard camera" adds a `picture` (`{"name", "url", "caption"}`) to the
-`/v1/ask` reply. See `docs/jarvisauto-home-automation.md`.
+`/v1/ask` reply.
 The car has its own conversation (separate from the desk), follows the HUD's AI
-selection, and shows in the HUD log as YOU · CAR.
+selection, and shows in the HUD log as YOU · CAR. Trips the car app starts itself (`/v1/trip`) show there
+too, with their result.
 
 | Endpoint | Body | Returns |
 |---|---|---|
@@ -471,8 +493,13 @@ selection, and shows in the HUD log as YOU · CAR.
 | `POST /v1/speak` | `{"text": "..."}` | `audio/wav`, Jarvis's voice (24 kHz mono) |
 | `POST /v1/reset` | | clears the car conversation (also automatic after 15 idle minutes) |
 | `POST /v1/heartbeat` | `{"in_car": true, "location": {...}}` | `{"alerts": [{"id", "text", "kind", "sentences"}], "trip": {"destination", "arrive", "minutes_left"} or null}` |
-| `POST /v1/trip` | `{"destination", "lat"?, "lon"?, "location"?}` | start (or replace) the watched trip to a place the driver picked in the car app: the same as the `watch_trip` tool, without a model call or spoken reply. With `lat`/`lon` it goes exactly there (no geocoding). `{"trip": {"destination", "arrive", "minutes_left"}}` (the heartbeat's shape); 400 no destination or GPS fix, 422 place not found, 501 no TomTom key, 502 TomTom failed, 503 Jarvis still starting (retry). The place isn't logged |
+| `POST /v1/trip` | `{"destination", "lat"?, "lon"?, "location"?}` | start (or replace) the watched trip to a place the driver picked in the car app: the same as the `watch_trip` tool, without a model call or spoken reply. With `lat`/`lon` it goes exactly there (no geocoding). `{"trip": {"destination", "arrive", "minutes_left"}}` (the heartbeat's shape); 400 no destination or GPS fix, 422 place not found, 501 no TomTom key, 502 TomTom failed, 503 Jarvis still starting (retry). Each failure has a `reason` (`not_found`, `no_destination`, `no_position`, `no_tomtom`, `routing`, `starting`), so the app can pass a `not_found` request to `/v1/ask` instead. The place isn't logged |
 | `POST /v1/route` | `{"location": {...}}` | turn-by-turn for the watched trip (TomTom): `{"destination", "arrive", "duration_s", "distance_m", "traffic_delay_s", "points": [[lat, lon]...], "steps": [{"offset_m", "lat", "lon", "maneuver", "text", "street", "exit"?, "signpost"?, "roundabout_exit"?}]}`; `{"trip": null}` when nothing is watched; 400 no GPS, 501 no TomTom key, 502 TomTom failed, 503 Jarvis still starting (retry) |
+| `GET /v1/radar/<id>.png` | `?w=&h=&theme=dark&lat=&lon=&heading=` | the latest weather radar for a `show_radar` map, re-centred on the car (see *Out and about*) |
+| `GET /v1/tile/<kind>/<z>/<x>/<y>.png` | `kind` = `base` or `traffic` | TomTom map tiles for the app's own route map, drawn through the PC so the key stays there (cached a day, traffic a minute); 400 bad tile, 501 no TomTom key, 502 TomTom failed |
+| `POST /v1/texts` | `{"messages": [...]}` (up to 1,000) | texts sent by the phone (Jarvis Helper), kept 30 days; `{"ok", "stored", "skipped"}`. Needs `[texts] enabled = true` |
+| `GET /v1/texts/state` | | `{"enabled", "keep_days", "source", ...}`: where to resume sending |
+| `DELETE /v1/texts` | | forgets every text the phone sent (text sync turned off) |
 | `GET /v1/home` | `?fresh=1` re-reads every device | every home device, grouped, with a state each (the HUD's HOME snapshot; cached 20 s) |
 | `POST /v1/home/control` | `{"name", "action", "value"}` | `{"text", "item"}`: one button press (the siren and pairing stay voice-only) |
 | `GET /v1/home/camera` | `?name=Backyard camera` | `image/jpeg`: the camera's latest picture (`X-Snapshot-Note`: its age) |
@@ -499,8 +526,8 @@ in `[remote.route] default_city` and `default_state` (SETTINGS), when that's wit
 know about traffic" starts `watch_trip`: every 2 minutes Jarvis re-routes from the
 phone's latest position and raises an alert when the arrival time moves by 5+
 minutes (later or earlier), or a new slowdown ahead costs 3+ minutes ("Traffic
-update: a traffic jam on I-680 about 6 miles ahead, adding about 7 minutes. You'll
-now reach Eppley Airfield around 4:12, about 7 minutes later."). The app should
+update: a traffic jam on I-55 about 6 miles ahead, adding about 7 minutes. You'll
+now reach Springfield Airport around 4:12, about 7 minutes later."). The app should
 `POST /v1/heartbeat {"in_car", "location"}` about once a minute while driving; the
 response's `alerts` (each with `text` and `sentences` for `/v1/speak`) are new
 since the last call. Without heartbeats, an alert is spoken at the start of the
@@ -519,7 +546,7 @@ minutes without a position, or on "stop watching traffic". `trip_status` answers
 * `compare_travel_times`: "which is quicker, Costco or Walmart?"
 * `show_map`: around you, a place, or "my route". The PNG (map + traffic tiles +
   markers) is drawn on the computer, so the TomTom key never leaves it.
-* `navigate_to`: "take me to the second one" / "navigate to Eppley": the `/v1/ask`
+* `navigate_to`: "take me to the second one" / "navigate to the airport": the `/v1/ask`
   reply carries `"navigate": {"name", "address", "lat", "lon"}` and the phone starts
   turn-by-turn navigation. Car app only.
 * `show_radar`: "show me the radar", "is it raining around me", "zoom out", "radar for
@@ -554,6 +581,44 @@ Security: the HUD server binds to 127.0.0.1 only; every API call and the WebSock
 require a random per-launch token embedded in the page, and the WebSocket
 rejects other origins, so other websites in your browser can't drive Jarvis.
 
+## Phone, car and watch apps (Jarvis Auto)
+
+**Jarvis Auto** is the Android app for Jarvis. It works on the phone, in the car through **Android Auto**,
+and on a **Wear OS** watch. All three use the Jarvis you run yourself, through the `[remote]` API above,
+over your home network or a VPN such as WireGuard. It has no ads and no analytics, and it sends nothing to
+anyone but your own Jarvis.
+
+- **Phone:** a HUD in Jarvis's style: the animated orb, the conversation, quick commands, history, a HOME
+  dashboard with one-touch controls, and LINK settings (server address and key, **SAVE + TEST**). Tap to
+  talk, or type. Replies are spoken in Jarvis's own voice, sentence by sentence, and music pauses for them.
+- **Android Auto:** a car-screen app that listens through the car's microphone and speaks through the car.
+  It has Quick, History and HOME screens (lights, purifiers, sprinklers, presets...). Jarvis's alerts are
+  read out as they arrive: traffic on a watched trip, new email, home alerts ("the dryer has finished") and
+  heavy rain ahead. Maps and the weather radar show on the car screen.
+- **Turn-by-turn in Jarvis:** "navigate to ..." guides in Jarvis itself, with the next turn on the car
+  screen and in the car's cluster or head-up display, a small route map, and live-traffic rerouting from
+  `/v1/route`. Ask about traffic, the rain on your route or the nearest gas station along the way.
+- **On the phone itself:** "open <app>", "call <contact>" and "text <contact> ..." run on the phone. A text
+  is read back and sent only after you say yes. Contacts stay on the phone.
+- **Wear OS (Galaxy Watch and others):** Jarvis's orb opens the app; tap it to talk. There are home switches,
+  a tile, an arrival-time complication, and turn-by-turn on your wrist during a trip. The watch goes
+  through the phone.
+
+Android 10 or later on the phone (Android 11 or later on the watch). Set up the desktop side first: turn
+on `[remote]`, put the phone's network (or the VPN's) in `allow`, and give the app its own key in
+`[[remote.devices]]`. Then enter the address and key in the app's LINK tab. A TomTom key
+(`[remote.route] tomtom_key`) adds driving times, traffic, maps and turn-by-turn.
+
+**Jarvis Helper (texts).** Jarvis Auto can send texts, but it doesn't read your messages, and Google Play
+doesn't allow that kind of app to. **Jarvis Helper** is a small separate app that you sideload (install from
+its APK, outside Google Play). With its text sync turned on, it sends your phone's SMS and MMS, with your
+contacts' names, to your Jarvis (`POST /v1/texts`). They then show in the HUD's TEXT MESSAGES panel, in "any
+new texts?" and in the announcements, and they're kept on your Jarvis for 30 days. Turn on `[texts]
+enabled = true` on the desktop first. Turning sync off in the helper deletes what it sent.
+
+**Joining the testing.** Jarvis Auto is in internal testing on Google Play. To join, or to get the Jarvis
+Helper APK, email **jarvis@andy.b-4.cc** with the Google account you use on your phone.
+
 ## What it can do
 
 `get_time`, `open_app` (approved list in `config.toml` only), `open_url`,
@@ -580,7 +645,7 @@ Spotify).
 Optional shortcuts go in `[music.presets]`. (iHeartRadio's Windows app was tried
 first: it ignores links to stations, so it can't be started hands-free.)
 
-**File search.** "Find my Night to Shine donation letter", "where's the Jarvis
+**File search.** "Find my car insurance letter", "where's the Jarvis
 config on the G drive?", "PDFs from this week", "search my files for the lease"
 (`search_files`), then "open the second one" / "show it in Explorer"
 (`open_file`; "show it in Finder" on a Mac). Only the `[filesystem] allowed` folders are searched. At every
@@ -637,11 +702,13 @@ Alex: ..."); a sender not in your contacts is only "a text from a number not in 
 Announcements follow the Speak switch, the `[email]` quiet hours and focus mode (VIPs by name come
 through). Jarvis never sends a text, and never logs a message's words.
 
-Where the texts come from: the phone app, with its text sync turned on, sends its own SMS and MMS (with
-the phone's contact names) to `POST /v1/texts`; they're kept 30 days in `data/texts.db` and used while
-the app keeps sending. Otherwise Jarvis reads Phone Link's database (opened read-only). Since December
-2026 Phone Link encrypts that database; Jarvis then says so (on the HUD and when asked) instead of
-showing the last texts it could read. Turning sync off in the app deletes what it sent (`DELETE /v1/texts`).
+Where the texts come from: the sideloaded **Jarvis Helper** phone app (see
+[Phone, car and watch apps](#phone-car-and-watch-apps-jarvis-auto)), with its text sync turned on, sends its
+own SMS and MMS (with the phone's contact names) to `POST /v1/texts`. They're kept 30 days in
+`data/texts.db` and used while the app keeps sending. Otherwise Jarvis reads Phone Link's database (opened
+read-only). Since December 2026 Phone Link encrypts that database; Jarvis then says so (on the HUD and when
+asked) instead of showing the last texts it could read. Turning sync off in the app deletes what it sent
+(`DELETE /v1/texts`).
 
 **Speak switch.** With *Speak replies* off on the HUD Jarvis says nothing out loud, neither replies nor
 announcements (email, texts, reminders, home alerts, meeting prep) nor chimes; everything still shows
@@ -694,7 +761,7 @@ Cloud-connected appliances, configured in their own sections under `[home]`:
 | Section | What | Sign-in |
 |---|---|---|
 | `[home.lg]` | LG ThinQ washer/dryer: state, time left, "the dryer has finished" | Personal Access Token from connect-pat.lgthinq.com |
-| `[home.nest]` | Nest thermostat: temperature, setpoint, mode, eco, fan | Google Device Access project + `python -m jarvis.tools.nest auth` |
+| `[home.nest]` | Nest thermostat: temperature, setpoint, mode, eco, fan | Google Device Access project, then **RE-AUTHORIZE NEST** in SETTINGS > home > nest (opens Google's sign-in in this computer's browser; no restart needed) or `python -m jarvis.tools.nest auth`. Google ends the sign-in after 7 days while the OAuth consent screen is in Testing: publish it to Production |
 | `[home.ring]` | Ring cameras: status, battery, motion history, snapshots, motion detection, siren (asks first), real-time motion announcements | `python -m jarvis.tools.ring auth` (unofficial API; only a refresh token is stored) |
 | `[home.mocreo]` | MOCREO sensors, read locally: the hub runs in Hybrid Mode and publishes to an MQTT broker you run (Mosquitto, for example), and Jarvis subscribes read-only. Temperature / leaks, named in `[home.mocreo.names]`; alerts for leaks, per-sensor limits (`[home.mocreo.limits]`) and sensors that go quiet | An MQTT user for Jarvis on the broker (`mqtt_host`, `mqtt_user`, `mqtt_password` in `config.toml`) |
 | `[home.ge]` | GE appliances via SmartHQ, live connection: the dishwasher's state, wash stage, time left, door, rinse aid, "the dishwasher has finished"; the dishwasher can also be started, paused or cancelled (GE's remote start: someone must close the door and press Remote Enable on it first, so it can't start open or empty). Other GE appliances are read-only | `python -m jarvis.tools.ge auth` (handles the emailed code; only a refresh token is stored) |
@@ -781,7 +848,9 @@ documents every option).
 
 **SETTINGS tab.** Every section and setting in `config.toml`, plus the documented ones you haven't set
 (greyed, with **set** / **ADD THIS SECTION**), each with its note from `config.example.toml`. Search finds a
-setting by name or note. Lists (folders, aliases) are one per line; email accounts, devices and calendars are
+setting by name or note. Sections with others under them (PAGES > HOME, llm, voice...) fold up in the menu;
+the arrow opens or closes them, and they open by themselves when you search or follow a link to a setting.
+Lists (folders, aliases) are one per line; email accounts, devices and calendars are
 cards you can add and remove. Saving changes only the lines that changed, so comments and layout stay. The
 result is checked by loading it as Jarvis would, and the previous file is kept in `data/config_backups` (last
 20). **EDIT FILE** edits the whole file as text. Secrets (keys, tokens, passwords, secret calendar addresses)
@@ -919,9 +988,11 @@ Build a tab of your own without code: **SETTINGS › PAGES** (first in the list)
 2. **+ PAGE**: the tab's name and how often it's read again (every 15 minutes by default, 5 at the least).
 3. **+ PANEL**: pick the connection, then a tool (MCP) or a path and query (web), and fill in its arguments.
    **TRY IT** reads it once and shows what came back: pick the list to show, click the fields you want as
-   columns, choose how each is shown (time, "2 h ago", money, a status chip...), and see the preview. A panel
-   can be a table (optionally grouped under TODAY / YESTERDAY by a date field, sorted, limited), a tile in the
-   top row (one number), a key / value list, or a bar list.
+   columns (or **add all as columns**, up to 12), choose how each is shown (time, "2 h ago", money, a
+   status chip...), and see the preview. A panel can be a table (optionally grouped under TODAY / YESTERDAY
+   by a date field, sorted, limited), a tile in the top row (one number), a key / value list, or a bar list.
+   **WIDTH** (full, half or quarter) and **ROW** place it: four quarters fill a row, so 1/4 + 1/2 + 1/4 fits
+   one, and the builder warns when a row is over-full. Narrow screens show two to a line, then one.
 4. **SAVE PAGES**: the tab appears at once, before SETTINGS, and refreshes in the background.
 
 Arguments can hold dates that move with the day: `{today}` and `{midnight_yesterday}` (local midnight),
@@ -930,7 +1001,9 @@ Arguments can hold dates that move with the day: `{today}` and `{midnight_yester
 **Read only.** An MCP server's tools are offered only when the server marks them read-only *and* their names are
 reads (`get_`, `list_`, `report_`, `search_`...); any other is refused when called. Web connections only GET.
 The builder lists the tools it left out and says why, and shows about how many reads a day each connection gets
-(some servers record every read in their logs).
+(some servers record every read in their logs). Tools a server adds later are found by a page's **REFRESH**
+(at once), the background re-read (at most hourly) or **LOAD TOOLS** in the builder, and pass the same
+read-only check.
 
 **HOME is a page too.** It's listed first under PAGES as a built-in page: rename its tab, hide it, or move it
 among the tabs (the arrows on each page set the tab order). Its settings, the `[home]` sections of
