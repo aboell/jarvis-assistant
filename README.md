@@ -350,6 +350,16 @@ you can continue the conversation without repeating the wake word.
 
 ## Web HUD
 
+| | |
+|---|---|
+| ![CORE: the orb, agenda, focus and VIPs, text messages and the comms log](docs/images/hud-core.webp) | ![FILESYSTEM: every drive as a map of orbs, with the inspector and find by name](docs/images/hud-filesystem.webp) |
+| **CORE** | **FILESYSTEM** |
+| ![HOME: every device, grouped, with one-touch controls](docs/images/hud-home.png) | ![SETTINGS: every setting with its note](docs/images/hud-settings.png) |
+| **HOME** | **SETTINGS** |
+
+![COMMANDS: what you can say, grouped](docs/images/hud-commands.webp)
+**COMMANDS**
+
 `Start-Jarvis.cmd` / `Start-Jarvis.command` (or `jarvis --web`) runs voice + wake word **and** serves
 a HUD at <http://127.0.0.1:8765> (this computer only). The HUD opens in its own Edge app window
 with no tabs or address bar and its own taskbar button, which you can pin
@@ -588,13 +598,19 @@ and on a **Wear OS** watch. All three use the Jarvis you run yourself, through t
 over your home network or a VPN such as WireGuard. It has no ads and no analytics, and it sends nothing to
 anyone but your own Jarvis.
 
+![Jarvis Auto on Android Auto: turn-by-turn and the route map beside the live weather radar and Jarvis's spoken answer](docs/images/jarvis-auto-android-auto.webp)
+
 - **Phone:** a HUD in Jarvis's style: the animated orb, the conversation, quick commands, history, a HOME
   dashboard with one-touch controls, and LINK settings (server address and key, **SAVE + TEST**). Tap to
   talk, or type. Replies are spoken in Jarvis's own voice, sentence by sentence, and music pauses for them.
 - **Android Auto:** a car-screen app that listens through the car's microphone and speaks through the car.
   It has Quick, History and HOME screens (lights, purifiers, sprinklers, presets...). Jarvis's alerts are
   read out as they arrive: traffic on a watched trip, new email, home alerts ("the dryer has finished") and
-  heavy rain ahead. Maps and the weather radar show on the car screen.
+  heavy rain ahead. Maps show on the car screen.
+- **Weather radar in the car:** "show the radar" (or the quick command) puts the live NEXRAD radar on the
+  car screen, centred on the car with your route drawn on it, and Jarvis says what's nearby ("light rain
+  about five miles to the west"). It stays live, refreshing every 5 minutes, and **LARGER** grows it up to
+  full screen. "Will I hit rain?" checks the rest of the trip.
 - **Turn-by-turn in Jarvis:** "navigate to ..." guides in Jarvis itself, with the next turn on the car
   screen and in the car's cluster or head-up display, a small route map, and live-traffic rerouting from
   `/v1/route`. Ask about traffic, the rain on your route or the nearest gas station along the way.
