@@ -2,6 +2,8 @@
 name = "jarvis"
 version = "0.1.0"
 description = "Desktop voice assistant powered only by locally hosted AI models"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
 authors = [
     { name = "Jarvis Assistant contributors" }
 ]
@@ -21,7 +23,6 @@ dependencies = [
     "openai>=3.57.0",
     "openwakeword>=0.6",
     "pillow>=13.0.0",
-    "piper-tts>=1.8.0",
     "psutil>=7.2.2",
     "pycaw>=20260927; sys_platform == 'win32'",
     "pywin32>=306; sys_platform == 'win32'",
@@ -56,6 +57,13 @@ dependencies = [
 
 [project.scripts]
 jarvis = "jarvis:main"
+
+[project.optional-dependencies]
+# The Piper voice is GPL-3.0-or-later (the rest of Jarvis is Apache-2.0), so it's opt-in:
+#   uv sync --extra piper
+piper = [
+    "piper-tts>=1.8.0",
+]
 
 [build-system]
 requires = ["uv_build>=0.13.9,<0.14.0"]

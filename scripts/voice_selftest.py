@@ -1,4 +1,4 @@
-"""Offline voice pipeline test (no mic/speakers): Piper -> wake word -> Whisper -> agent.
+"""Offline voice pipeline test (no mic/speakers): the voice -> wake word -> Whisper -> agent.
 
 Run: uv run python scripts/voice_selftest.py
 """
@@ -19,8 +19,8 @@ def to16k(audio: np.ndarray, sr: int) -> np.ndarray:
 
 cfg = load_config()
 t = time.perf_counter()
-spk = Speaker(cfg.voice.tts_voice)
-print(f"Piper loaded {time.perf_counter() - t:.1f}s (sample rate {spk.sample_rate})")
+spk = Speaker(cfg.voice.tts_voice, engine=cfg.voice.tts_engine)
+print(f"Voice loaded {time.perf_counter() - t:.1f}s (sample rate {spk.sample_rate})")
 
 t = time.perf_counter()
 stt = Transcriber(cfg.voice.stt_model, cfg.voice.stt_device, cfg.voice.stt_compute_type)

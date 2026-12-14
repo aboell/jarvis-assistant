@@ -83,8 +83,8 @@ class VoiceConfig:
     stt_model: str = "small.en"
     stt_device: str = "cpu"
     stt_compute_type: str = "int8"
-    tts_engine: str = "piper"
-    tts_voice: str = "en_GB-alan-medium"
+    tts_engine: str = "kokoro"   # "piper" needs the optional extra: uv sync --extra piper
+    tts_voice: str = "bm_george"
     tts_speed: float = 1.0
     comma_pause: float = 0.5     # pauses inside a sentence (commas), fraction of the voice's own
     input_device: str = ""

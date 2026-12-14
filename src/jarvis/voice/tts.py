@@ -1,4 +1,4 @@
-"""Text-to-speech, fully local: Piper (fast) or Kokoro (more natural).
+"""Text-to-speech, fully local: Kokoro (natural, the default) or Piper (fast; an optional GPL extra).
 
 Speech is synthesized sentence by sentence in a background thread while the
 previous sentence plays, so long replies start quickly and flow without gaps.
@@ -6,6 +6,7 @@ previous sentence plays, so long replies start quickly and flow without gaps.
 
 from __future__ import annotations
 
+import logging
 import queue
 import re
 import threading
@@ -14,6 +15,8 @@ import numpy as np
 import sounddevice as sd
 
 from .. import pronounce
+
+log = logging.getLogger(__name__)
 
 
 _STAGE = (r"chuckles?|laughs?|sighs?|smirks?|grins?|winks?|coughs?|shrugs?|pauses?|clears throat|"
@@ -124,6 +127,16 @@ def split_sentences(text: str) -> list[str]:
     return [p.strip() for p in parts if p.strip()]
 
 
+KOKORO_FALLBACK = "bm_george"   # used when the config asks for Piper but it isn't installed
+
+
+def piper_installed() -> bool:
+    """Piper is an optional extra (GPL-3.0): uv sync --extra piper."""
+    import importlib.util
+
+    return importlib.util.find_spec("piper") is not None
+
+
 class _PiperEngine:
     def __init__(self, voice: str, speed: float):
         from piper import PiperVoice, SynthesisConfig
@@ -161,10 +174,15 @@ class _KokoroEngine:
 
 
 class Speaker:
-    def __init__(self, voice: str = "en_GB-alan-medium", output_device=None,
-                 speed: float = 1.0, engine: str = "piper", comma_pause: float = 0.5):
+    def __init__(self, voice: str = "bm_george", output_device=None,
+                 speed: float = 1.0, engine: str = "kokoro", comma_pause: float = 0.5):
         self.comma_pause = comma_pause   # pauses inside a sentence, as a fraction of the voice's own
         engine = engine.lower()
+        if engine != "kokoro" and not piper_installed():
+            # Piper is the optional (GPL) extra; a config asking for it without it installed gets Kokoro
+            log.warning("the Piper voice isn't installed (uv sync --extra piper); using Kokoro's %s instead",
+                        KOKORO_FALLBACK)
+            engine, voice = "kokoro", KOKORO_FALLBACK
         if engine == "kokoro":
             self.engine = _KokoroEngine(voice, speed)
         else:

@@ -27,15 +27,21 @@ def save(name: str, audio: np.ndarray, sr: int, secs: float):
     print(f"{name:40s} {len(audio)/sr:5.1f}s audio, rendered in {secs:.2f}s")
 
 
-# --- Piper ---
-from piper import PiperVoice, SynthesisConfig  # noqa: E402
+# --- Piper (the optional extra: uv sync --extra piper) ---
+try:
+    from piper import PiperVoice, SynthesisConfig  # noqa: E402
+except ImportError:
+    print("Piper isn't installed (uv sync --extra piper); Kokoro voices only.")
+else:
+    from jarvis.voice.models import piper_voice  # noqa: E402
 
-for voice, scale in [("en_GB-alan-medium", 1.0), ("en_GB-alan-medium", 0.85),
-                     ("en_GB-northern_english_male-medium", 0.9), ("en_US-ryan-high", 0.9)]:
-    v = PiperVoice.load(ROOT / "models" / "piper" / f"{voice}.onnx")
-    t = time.perf_counter()
-    audio = np.concatenate([c.audio_int16_array for c in v.synthesize(TEXT, SynthesisConfig(length_scale=scale))])
-    save(f"piper_{voice}_speed{scale}", audio, v.config.sample_rate, time.perf_counter() - t)
+    for voice, scale in [("en_GB-alan-medium", 1.0), ("en_GB-alan-medium", 0.85),
+                         ("en_GB-northern_english_male-medium", 0.9), ("en_US-ryan-high", 0.9)]:
+        v = PiperVoice.load(piper_voice(voice))
+        t = time.perf_counter()
+        audio = np.concatenate([c.audio_int16_array
+                                for c in v.synthesize(TEXT, SynthesisConfig(length_scale=scale))])
+        save(f"piper_{voice}_speed{scale}", audio, v.config.sample_rate, time.perf_counter() - t)
 
 # --- Kokoro ---
 from kokoro_onnx import Kokoro  # noqa: E402

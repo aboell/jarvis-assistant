@@ -3,10 +3,10 @@ revision = 5
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.14' and sys_platform == 'win32'",
-    "python_full_version == '3.13.*' and sys_platform == 'win32'",
-    "python_full_version < '3.13' and sys_platform == 'win32'",
     "python_full_version >= '3.14' and sys_platform == 'darwin'",
+    "python_full_version == '3.13.*' and sys_platform == 'win32'",
     "python_full_version == '3.13.*' and sys_platform == 'darwin'",
+    "python_full_version < '3.13' and sys_platform == 'win32'",
     "python_full_version < '3.13' and sys_platform == 'darwin'",
 ]
 supported-markers = [
@@ -307,8 +307,8 @@ version = "1.56.5"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version == '3.13.*' and sys_platform == 'win32'",
-    "python_full_version < '3.13' and sys_platform == 'win32'",
     "python_full_version == '3.13.*' and sys_platform == 'darwin'",
+    "python_full_version < '3.13' and sys_platform == 'win32'",
     "python_full_version < '3.13' and sys_platform == 'darwin'",
 ]
 dependencies = [
@@ -904,7 +904,7 @@ dependencies = [
     { name = "click" },
     { name = "filelock" },
     { name = "fsspec" },
-    { name = "hf-xet", marker = "platform_machine == 'AMD64' or platform_machine == 'ARM64' or platform_machine == 'amd64' or platform_machine == 'arm64' or platform_machine == 'x86_64' or (platform_machine == 'aarch64' and sys_platform == 'win32')" },
+    { name = "hf-xet", marker = "platform_machine == 'AMD64' or platform_machine == 'ARM64' or platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'arm64' or platform_machine == 'x86_64'" },
     { name = "httpx2" },
     { name = "packaging" },
     { name = "pyyaml" },
@@ -1025,7 +1025,6 @@ dependencies = [
     { name = "openai" },
     { name = "openwakeword" },
     { name = "pillow" },
-    { name = "piper-tts" },
     { name = "psutil" },
     { name = "pycaw", marker = "sys_platform == 'win32'" },
     { name = "pychromecast" },
@@ -1049,6 +1048,11 @@ dependencies = [
     { name = "winrt-windows-foundation-collections", marker = "sys_platform == 'win32'" },
     { name = "winrt-windows-media-control", marker = "sys_platform == 'win32'" },
     { name = "ytmusicapi" },
+]
+
+[package.optional-dependencies]
+piper = [
+    { name = "piper-tts" },
 ]
 
 [package.dev-dependencies]
@@ -1078,7 +1082,7 @@ requires-dist = [
     { name = "openai", specifier = ">=3.57.0" },
     { name = "openwakeword", specifier = ">=0.6" },
     { name = "pillow", specifier = ">=13.0.0" },
-    { name = "piper-tts", specifier = ">=1.8.0" },
+    { name = "piper-tts", marker = "extra == 'piper'", specifier = ">=1.8.0" },
     { name = "psutil", specifier = ">=7.2.2" },
     { name = "pycaw", marker = "sys_platform == 'win32'", specifier = ">=20260927" },
     { name = "pychromecast", specifier = ">=14.1" },
@@ -1103,6 +1107,7 @@ requires-dist = [
     { name = "winrt-windows-media-control", marker = "sys_platform == 'win32'", specifier = ">=2.3" },
     { name = "ytmusicapi", specifier = ">=1.10" },
 ]
+provides-extras = ["piper"]
 
 [package.metadata.requires-dev]
 dev = [{ name = "pytest", specifier = ">=9.2.0" }]

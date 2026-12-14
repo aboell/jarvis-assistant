@@ -7,7 +7,7 @@ you own**:
 |---|---|---|
 | Brain (language model, tool calling) | Any OpenAI-compatible local server: **LM Studio** or **Ollama** on this computer, a model server elsewhere on your network, or one reached over SSH. Optionally **Claude** through your own Claude subscription | Your GPU / CPU |
 | Speech-to-text | **faster-whisper** | CPU |
-| Text-to-speech | **Piper** or **Kokoro** | CPU |
+| Text-to-speech | **Kokoro** (or **Piper**, an optional extra) | CPU |
 | Wake word ("hey jarvis") | **openWakeWord** | CPU |
 | Memory search (embeddings) | an embedding model on the same local server | GPU / CPU |
 
@@ -881,8 +881,11 @@ The main sections:
   empty for neither, used in its own messages too: "Sam, the dishwasher has finished"); home location
   for weather; units
 - `[apps]` the allowlist of apps Jarvis may open
-- `[voice]` microphone/speaker (partial device name), Whisper size, Piper voice,
-  wake-word sensitivity
+- `[voice]` microphone/speaker (partial device name), Whisper size, the voice (`tts_engine`, `tts_voice`),
+  wake-word sensitivity. Kokoro is the voice out of the box. **Piper** (faster, less natural) is an optional
+  extra because it's GPL-licensed: install it with `uv sync --extra piper` (keep `--extra piper` on later
+  `uv sync` runs, or it's removed), then set `tts_engine = "piper"`. Asked for without being installed, it
+  falls back to Kokoro's `bm_george`.
 - `[llm]` model name, `reasoning_effort` (`"none"` = fast; try `"low"` if it
   makes poor choices)
 
@@ -1051,3 +1054,20 @@ python -m uv run python scripts/voice_selftest.py  # TTS -> wake word -> STT, no
 ```
 
 Logs go to `jarvis.log` (`-v` for verbose).
+
+## License
+
+Jarvis is licensed under the **Apache License 2.0** ([LICENSE](LICENSE), [NOTICE](NOTICE)). You may use,
+change and share it, including commercially, as long as you keep the license and notices and say what you
+changed.
+
+Parts it uses have their own licenses:
+- **Piper** (the optional `piper` extra) is GPL-3.0-or-later. It isn't installed unless you ask for it; an
+  installation or copy you share that includes it falls under the GPL.
+- **openWakeWord's wake-word models** ("Hey Jarvis" and the others, downloaded on first run) are CC BY-NC-SA
+  4.0: **not for commercial use**. Its code is Apache-2.0. A wake-word model you train yourself
+  ([docs/wake-word.md](docs/wake-word.md)) is yours.
+- **D3** (`src/jarvis/web/static/vendor/d3.min.js`) is ISC; the Kokoro voice model is Apache-2.0; other
+  Python packages come from PyPI under their own licenses.
+
+The Jarvis Auto and Jarvis Helper apps are separate and not covered by this repo's license.

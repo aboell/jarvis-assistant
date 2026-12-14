@@ -1,0 +1,15 @@
+Jarvis Assistant
+Copyright 2026 Andy Boell
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Third-party parts:
+- src/jarvis/web/static/vendor/d3.min.js: D3, Copyright Mike Bostock, ISC License.
+- Piper (the optional "piper" extra, piper-tts) is GPL-3.0-or-later. It isn't
+  installed unless you ask for it (uv sync --extra piper); an installation or
+  copy that includes it is subject to the GPL.
+- openWakeWord's code is Apache-2.0, but its pre-trained wake-word models,
+  downloaded on first run, are CC BY-NC-SA 4.0: not for commercial use.
+- The Kokoro voice model, downloaded on first run, is Apache-2.0.
+Other Python packages Jarvis uses are installed from PyPI under their own
+licenses.
