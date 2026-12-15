@@ -416,8 +416,8 @@ def mask(data, path: tuple = ()):
 def unmask(sent, old, path: tuple = (), inline_paths: frozenset = frozenset()):
     """The page's data back to config values: {"$keep"} -> the saved secret, {"$toml": text} -> the value."""
     if isinstance(sent, dict):
-        if "$keep" in sent:
-            return _get(old, path)
+        if "$keep" in sent or sent.get("$secret"):
+            return _get(old, path)  # unchanged marker: the saved secret survives the save
         if "$toml" in sent:
             v = tomllib.loads("v = " + str(sent["$toml"]))["v"]
             return Inline(v) if isinstance(v, dict) else v

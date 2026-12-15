@@ -39,7 +39,7 @@ def build(cfg, voice: bool, confirm, debug_tools: bool = True):
     from .memory import Memory
     from .tools import build_registry
 
-    embed_client = OpenAI(base_url=cfg.embed_base_url or cfg.llm.base_url, api_key="local-no-key",
+    embed_client = OpenAI(base_url=cfg.embed_base_url or cfg.llm.base_url, api_key=(cfg.llm.api_key or "local-no-key"),
                           timeout=30, max_retries=0)
     memory = Memory(cfg.db_path, embed_client, cfg.embed_model)
     from . import pronounce
@@ -85,11 +85,12 @@ def start_watch(cfg) -> None:
     tunnel.WATCH.start()
 
 
-def _models_at(base_url: str) -> list[str] | None:
+def _models_at(base_url: str, api_key: str = "") -> list[str] | None:
     import httpx
 
+    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
     try:
-        r = httpx.get(base_url.rstrip("/") + "/models", timeout=8)
+        r = httpx.get(base_url.rstrip("/") + "/models", timeout=8, headers=headers)
         r.raise_for_status()
         return [m["id"] for m in r.json().get("data", [])]
     except Exception:
@@ -100,7 +101,7 @@ def check_server(cfg) -> bool:
     start_tunnel(cfg)
     start_watch(cfg)
     ok = False
-    ids = _models_at(cfg.llm.base_url)
+    ids = _models_at(cfg.llm.base_url, cfg.llm.api_key)
     if ids is None:
         console.print(f"[yellow]Primary model server {cfg.llm.base_url} is unreachable.[/]")
     elif cfg.llm.model not in ids:
@@ -109,7 +110,7 @@ def check_server(cfg) -> bool:
         ok = True
     fb = cfg.llm.fallback
     if fb.get("base_url"):
-        fb_ids = _models_at(fb["base_url"])
+        fb_ids = _models_at(fb["base_url"], fb.get("api_key") or cfg.llm.api_key)
         if fb_ids is not None and fb.get("model") in fb_ids:
             if not ok:
                 console.print(f"[yellow]Using fallback model {fb['model']} until the primary is back.[/]")

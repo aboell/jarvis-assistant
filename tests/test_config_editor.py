@@ -183,3 +183,10 @@ def test_help_and_optional_sections_come_from_the_example(files):
     assert t["optional"] and t["help"] == "Optional: reach a model server over SSH."
     assert [f["key"] for f in t["fields"]] == ["ssh_host", "local_port"]
     assert t["fields"][0]["help"] == "an entry in ~/.ssh/config"
+
+
+def test_unmask_keeps_unchanged_secret():
+    """A secret the page echoed back untouched must survive the save (regression: it used to be dropped)."""
+    old = {"llm": {"api_key": "***"}}
+    sent = {"llm": {"api_key": {"$secret": True, "set": True}}}
+    assert ce.unmask(sent, old) == old

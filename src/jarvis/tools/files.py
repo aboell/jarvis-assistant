@@ -582,6 +582,16 @@ class NameFinder:
 
 
 # ---------------------------------------------------------------- tools
+class _NullSearch:
+    """No desktop-search index off Windows and macOS: the name index stands on its own."""
+
+    def covers(self, root: str) -> bool:
+        return False
+
+    def search(self, *a, **k):
+        return []
+
+
 class FileSearch:
     """Name searches come from Jarvis's own index of every allowed folder (rebuilt in the
     background at startup and every `rescan_hours`); Windows Search (Spotlight on a Mac) adds matches
@@ -590,7 +600,7 @@ class FileSearch:
     def __init__(self, allowed: list[str], db_path: str, rescan_on_start: bool = True,
                  rescan_hours: float = REFRESH_HOURS, start: bool = True):
         self.roots = [os.path.abspath(os.path.expandvars(os.path.expanduser(r))) for r in allowed]
-        self.ws = SpotlightSearch() if osx.MAC else WindowsSearch()
+        self.ws = SpotlightSearch() if osx.MAC else (WindowsSearch() if osx.WINDOWS else _NullSearch())
         self.index = NameIndex(db_path)
         self.ws_roots: list[str] = []          # covered by Windows Search
         self.reg = None                        # the tool registry (to know about remote requests)
@@ -613,7 +623,8 @@ class FileSearch:
     def _maintain(self) -> None:
         self.ws_roots = [r for r in self.roots if self.ws.covers(r)]
         log.info("file search: roots %s (%s covers %s)", self.roots,
-                 "Spotlight" if osx.MAC else "Windows Search", self.ws_roots)
+                 "Spotlight" if osx.MAC else ("Windows Search" if osx.WINDOWS else "no desktop search"),
+                 self.ws_roots)
         self.ready.set()
         first = True
         while True:

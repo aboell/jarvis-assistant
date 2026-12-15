@@ -21,6 +21,7 @@ class ConfigError(Exception):
 @dataclass
 class LLMConfig:
     base_url: str = "http://localhost:1234/v1"
+    api_key: str = ""          # only for servers that demand a Bearer key (e.g. llama.cpp --api-key); empty = keyless local
     model: str = "gemma-4-e4b-it"
     temperature: float = 0.4
     max_tool_rounds: int = 6

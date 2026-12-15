@@ -115,6 +115,31 @@ What's different from Windows:
 What differs between the two lives in `src/jarvis/platforms/` (`windows.py`, `mac.py`); everything else is
 shared. The tests run on both (`.github/workflows/tests.yml`).
 
+### On Linux
+
+Jarvis runs on Linux, Wayland or X11; the platform layer is `src/jarvis/platforms/linux.py`.
+
+```sh
+uv sync                      # add --extra wake for the wake word (openwakeword, ONNX)
+cp config.example.toml config.toml    # then point [llm] at your model server
+uv run jarvis                # or: uv run jarvis --wake --web
+```
+
+Packages it uses when present: `wl-clipboard` (or `xclip`) for the clipboard, `playerctl` for media,
+`grim` + `slurp` for Wayland screenshots, `pactl` for volume, and a Secret Service (`gnome-keyring`,
+KDE Wallet) for saved sign-ins. Session environment (`WAYLAND_DISPLAY`, `XDG_*`) is read from the
+systemd user environment, so a Jarvis started from your desktop session reaches the display and clipboard.
+
+| | On Linux |
+|---|---|
+| Apps (`[apps]`) | The Windows names in the example settings map to the usual equivalents (Notepad → Gnome Text Editor, Task Manager → System Monitor…); add your own by name. |
+| Clipboard | `wl-clipboard` on Wayland, `xclip`/`xsel` on X11. |
+| Volume | Up, down, mute through `pactl`. Lowering other apps while Jarvis talks (ducking) is not implemented. |
+| Screenshots | `grim` + `slurp` on Wayland. |
+| Window focus | Wayland does not allow it; focus requests answer false by design. |
+| Texts | Phone Link is Windows-only. The phone app's push path (`POST /v1/texts`) works everywhere. |
+| Meeting notes | Your microphone is recorded; loopback of the call needs a virtual source device. |
+
 ### Ollama or LM Studio
 
 Either works; SETUP fills these in for you. For reference (SETTINGS > llm):

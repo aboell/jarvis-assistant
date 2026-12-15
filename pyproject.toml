@@ -21,7 +21,6 @@ dependencies = [
     "msal-extensions>=1.3.1",
     "numpy>=2.5.5",
     "openai>=3.57.0",
-    "openwakeword>=0.6",
     "pillow>=13.0.0",
     "psutil>=7.2.2",
     "pycaw>=20260927; sys_platform == 'win32'",
@@ -49,7 +48,7 @@ dependencies = [
     "winrt-windows-foundation-collections>=2.3; sys_platform == 'win32'",
     "winrt-windows-media-control>=2.3; sys_platform == 'win32'",
     # macOS: the Keychain for saved passwords, and the keyboard media keys
-    "keyring>=25.0; sys_platform == 'darwin'",
+    "keyring>=25.0",
     "pyobjc-framework-Cocoa>=10.0; sys_platform == 'darwin'",
     "pyobjc-framework-Quartz>=10.0; sys_platform == 'darwin'",
     "ytmusicapi>=1.10",
@@ -64,6 +63,12 @@ jarvis = "jarvis:main"
 piper = [
     "piper-tts>=1.8.0",
 ]
+# Wake word (openwakeword) is opt-in; it runs on its ONNX path (no tflite-runtime, which has no
+# Linux wheels for Python >= 3.12): uv sync --extra wake
+wake = [
+    "openwakeword>=0.6",
+    "onnxruntime>=1.10,<2",
+]
 # Phonon (Gradium, Apache-2.0), being tried alongside Kokoro: uv sync --extra phonon
 phonon = [
     "ptts>=0.8.5",
@@ -74,8 +79,12 @@ requires = ["uv_build>=0.13.9,<0.14.0"]
 build-backend = "uv_build"
 
 [tool.uv]
-# Windows and macOS (what differs between them is in src/jarvis/platforms/).
-environments = ["sys_platform == 'win32'", "sys_platform == 'darwin'"]
+# Windows, macOS and Linux (what differs between them is in src/jarvis/platforms/).
+environments = ["sys_platform == 'win32'", "sys_platform == 'darwin'", "sys_platform == 'linux'"]
+# openwakeword only needs tflite-runtime for its tflite inference path; Jarvis runs the ONNX path
+# everywhere (stt.py passes inference_framework="onnx"), and tflite has no Linux wheels for
+# Python >= 3.12 — so the dependency is overridden out of every platform's resolution.
+override-dependencies = ["tflite-runtime; python_version < '0'"]
 
 [dependency-groups]
 dev = [

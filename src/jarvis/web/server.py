@@ -483,18 +483,19 @@ class WebServer:
 
         agent = self.ctl.agent
         if agent is not None:
-            backends = [(n, str(c.base_url), m) for n, c, m, _ in agent.backends]
+            backends = [(n, str(c.base_url), m, getattr(c, "api_key", "") or "") for n, c, m, _ in agent.backends]
         else:
             llm = self.cfg.llm
-            backends = [("primary", llm.base_url, llm.model)]
+            backends = [("primary", llm.base_url, llm.model, llm.api_key)]
             fb = (self.cfg.raw.get("llm", {}) or {}).get("fallback") or {}
             if fb.get("base_url"):
-                backends.append(("fallback", fb["base_url"], fb.get("model", "")))
+                backends.append(("fallback", fb["base_url"], fb.get("model", ""),
+                                 fb.get("api_key") or llm.api_key))
 
         def run():
             out = []
-            for name, url, model in backends:
-                d = llm_info.describe(url, model)
+            for name, url, model, key in backends:
+                d = llm_info.describe(url, model, key)
                 d.update(role=name, url=url, label=backend_label(url, self.cfg.llm.tunnel if name == "primary" else None))
                 out.append(d)
             llm_info.suggest(out, {"ollama_context": self.cfg.llm.ollama_context})

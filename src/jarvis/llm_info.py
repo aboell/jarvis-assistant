@@ -19,14 +19,15 @@ def _gb(n) -> float | None:
     return round(n / 1e9, 1) if isinstance(n, (int, float)) and n else None
 
 
-def _get(url: str, timeout: float = 4.0):
-    r = httpx.get(url, timeout=timeout)
+def _get(url: str, timeout: float = 4.0, headers: dict | None = None):
+    r = httpx.get(url, timeout=timeout, **({"headers": headers} if headers else {}))
     return r.json() if r.status_code == 200 else None
 
 
-def describe(base_url: str, model: str) -> dict:
+def describe(base_url: str, model: str, api_key: str = "") -> dict:
     """Everything the server will say about `model`, plus plain-language advice."""
     out: dict = {"model": model, "url": base_url, "server": None, "found": None, "advice": []}
+    hdr = {"Authorization": f"Bearer {api_key}"} if api_key else None
     # 127.0.0.1, not localhost: Windows tries IPv6 first, which costs ~2 s per request when nothing listens there
     base_url = base_url.replace("//localhost:", "//127.0.0.1:")
     root = base_url.rstrip("/").removesuffix("/v1")
@@ -48,7 +49,7 @@ def describe(base_url: str, model: str) -> dict:
                 out["server"] = "LM Studio"
                 _lmstudio(lms, out)
             else:
-                listed = _get(base_url.rstrip("/") + "/models")
+                listed = _get(base_url.rstrip("/") + "/models", headers=hdr)
                 if listed is None:
                     out["error"] = "The server didn't answer."
                     return out
@@ -110,9 +111,10 @@ def _norm(url: str) -> str:
     return url.replace("//localhost:", "//127.0.0.1:").rstrip("/")
 
 
-def _models_at(url: str) -> list[str]:
+def _models_at(url: str, api_key: str = "") -> list[str]:
+    hdr = {"Authorization": f"Bearer {api_key}"} if api_key else None
     try:
-        d = _get(_norm(url) + "/models", 2)
+        d = _get(_norm(url) + "/models", 2, hdr)
         return [m.get("id") for m in (d or {}).get("data", []) if m.get("id")]
     except Exception:  # noqa: BLE001
         return []
