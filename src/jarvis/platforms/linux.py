@@ -82,21 +82,28 @@ def reveal(path: str) -> None:
 
 
 # Windows program names in [apps] (config.example.toml is shared) and the Linux app that does the same job.
+# Values that aren't installed simply report "no Linux program" when asked; the names stay so the
+# config keeps working for anyone who installs the native app later.
 _APP_NAMES = {
-    "chrome.exe": "google-chrome", "msedge.exe": "microsoft-edge", "firefox.exe": "firefox",
-    "notepad.exe": "gedit", "calc.exe": "gnome-calculator", "explorer.exe": "nautilus",
+    "chrome.exe": "google-chrome", "msedge.exe": "firefox", "firefox.exe": "firefox",
+    "notepad.exe": "gnome-text-editor", "calc.exe": "gnome-calculator", "explorer.exe": "nautilus",
     "taskmgr.exe": "gnome-system-monitor", "wt.exe": "kitty", "cmd.exe": "kitty",
     "code.exe": "code", "olk.exe": "thunderbird", "outlook.exe": "thunderbird",
     "winword.exe": "libreoffice-writer", "excel.exe": "libreoffice-calc",
     "powerpnt.exe": "libreoffice-impress", "spotify.exe": "spotify",
-    "ms-teams.exe": "teams", "zoom.exe": "zoom", "slack.exe": "slack",
+    "ms-teams.exe": "teams", "zoom.exe": "zoom", "slack.exe": "slack", "vlc.exe": "vlc",
+    "mspaint.exe": "gimp",
 }
+# Windows settings URIs: not .exe names, so map_app's .exe branch never sees them.
+_WIN_TOKENS = {"ms-settings:": "gnome-control-center"}
 
 
 def map_app(target: str) -> str | None:
     """An [apps] value as Linux opens it: a program name or a path. None when there's no Linux
     equivalent (it isn't offered)."""
     t = target.strip()
+    if t.lower() in _WIN_TOKENS:                # a Windows settings URI ("ms-settings:...")
+        return _WIN_TOKENS[t.lower()]
     if t.lower().endswith(".exe"):              # a Windows path's last part ("C:\\...\\notepad.exe")
         return _APP_NAMES.get(t.replace("\\", "/").rsplit("/", 1)[-1].lower())
     return t or None

@@ -48,7 +48,7 @@ dependencies = [
     "winrt-windows-foundation-collections>=2.3; sys_platform == 'win32'",
     "winrt-windows-media-control>=2.3; sys_platform == 'win32'",
     # macOS: the Keychain for saved passwords, and the keyboard media keys
-    "keyring>=25.0; sys_platform == 'darwin'",
+    "keyring>=25.0",
     "pyobjc-framework-Cocoa>=10.0; sys_platform == 'darwin'",
     "pyobjc-framework-Quartz>=10.0; sys_platform == 'darwin'",
     "ytmusicapi>=1.10",
