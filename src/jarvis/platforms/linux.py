@@ -50,9 +50,25 @@ def _run(cmd: list[str], **kw) -> subprocess.CompletedProcess:
 
 
 # ---------------------------------------------------------------- files and apps
+def _session_env() -> dict:
+    """xdg-open's desktop-file branch needs a Wayland socket to activate apps through. Daemons
+    started outside a login session (services, SSH) lack WAYLAND_DISPLAY; fill it from the
+    runtime dir's socket when there's exactly one, so open/reveal work from anywhere."""
+    env = dict(os.environ)
+    if not env.get("WAYLAND_DISPLAY") and env.get("XDG_RUNTIME_DIR"):
+        socks = [p for p in os.listdir(env["XDG_RUNTIME_DIR"])
+                 if p.startswith("wayland-") and not p.endswith((".lock", ".sock"))]
+        if len(socks) == 1:
+            env["WAYLAND_DISPLAY"] = socks[0]
+    return env
+
+
 def open_path(path: str) -> None:
-    """Open a document or folder with its usual app. A runnable file (.sh, .py, ...) is revealed
+    """Open a document, folder or URL with its usual app. A runnable file (.sh, .py, ...) is revealed
     in the file manager instead of executed, so this can't start a program by accident."""
+    if "://" in path:
+        subprocess.run(["xdg-open", path], check=True, timeout=15, capture_output=True, env=_session_env())
+        return
     if is_runnable(path):
         reveal(path)
         return
@@ -62,7 +78,7 @@ def open_path(path: str) -> None:
 def reveal(path: str) -> None:
     """Show the file's folder in the file manager (no cross-desktop 'select this file' standard)."""
     subprocess.run(["xdg-open", "--", os.path.dirname(os.path.abspath(path))],
-                   check=True, timeout=15, capture_output=True)
+                   check=True, timeout=15, capture_output=True, env=_session_env())
 
 
 # Windows program names in [apps] (config.example.toml is shared) and the Linux app that does the same job.

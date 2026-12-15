@@ -51,7 +51,8 @@ def open_url(url: str) -> str:
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         return "Only http and https web addresses can be opened."
     if not hand_over(url):                           # a Remote Jarvis question: it opens where the user is
-        webbrowser.open(url)
+        if not webbrowser.open(url):
+            osx.open_path(url)                       # webbrowser finds no browser (e.g. no BROWSER env on Linux)
     return f"Opened {parsed.netloc} in the browser."
 
 
