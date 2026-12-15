@@ -183,12 +183,12 @@ class Agent:
         self.tools = tools
         self.voice = voice
         self.on_tool = on_tool  # callback(name, args, result) for UI display
-        self.client = OpenAI(base_url=cfg.llm.base_url, api_key="local-no-key", timeout=120, max_retries=0)
+        self.client = OpenAI(base_url=cfg.llm.base_url, api_key=(cfg.llm.api_key or "local-no-key"), timeout=120, max_retries=0)
         # (name, client, model, reasoning_effort): primary first, then optional fallback
         self.backends = [("primary", self.client, cfg.llm.model, cfg.llm.reasoning_effort)]
         fb = cfg.llm.fallback
         if fb.get("base_url") and fb.get("model"):
-            self.backends.append(("fallback", OpenAI(base_url=fb["base_url"], api_key="local-no-key",
+            self.backends.append(("fallback", OpenAI(base_url=fb["base_url"], api_key=(fb.get("api_key") or cfg.llm.api_key or "local-no-key"),
                                                      timeout=120, max_retries=0),
                                   fb["model"], fb.get("reasoning_effort", "")))
         self._primary_down_until = 0.0

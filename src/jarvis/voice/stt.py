@@ -10,6 +10,8 @@ import time
 import numpy as np
 import sounddevice as sd
 
+from ..platforms.common import Unsupported
+
 log = logging.getLogger(__name__)
 
 SAMPLE_RATE = 16000
@@ -81,7 +83,11 @@ class Listener:
 
     def __init__(self, mic: Microphone, silence_seconds: float = 0.8,
                  max_seconds: float = 20.0, start_timeout: float = 6.0, vad_threshold: float = 0.5):
-        from openwakeword.vad import VAD
+        try:
+            from openwakeword.vad import VAD
+        except ImportError as e:
+            raise Unsupported("the voice loop needs openwakeword (uv sync --extra wake); on Linux "
+                              "Python >= 3.12 its tflite-runtime has no wheels") from e
 
         from .models import wakeword_models
 
@@ -126,7 +132,11 @@ class Listener:
 
 class WakeWord:
     def __init__(self, model_name: str = "hey_jarvis", threshold: float = 0.5):
-        import openwakeword.model as oww
+        try:
+            import openwakeword.model as oww
+        except ImportError as e:
+            raise Unsupported("the wake word needs openwakeword (uv sync --extra wake); on Linux "
+                              "Python >= 3.12 its tflite-runtime has no wheels") from e
 
         from .models import MODELS, wakeword_models
 
