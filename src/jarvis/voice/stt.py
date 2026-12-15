@@ -86,8 +86,7 @@ class Listener:
         try:
             from openwakeword.vad import VAD
         except ImportError as e:
-            raise Unsupported("the voice loop needs openwakeword (uv sync --extra wake); on Linux "
-                              "Python >= 3.12 its tflite-runtime has no wheels") from e
+            raise Unsupported("the voice loop needs openwakeword (uv sync --extra wake)") from e
 
         from .models import wakeword_models
 
@@ -135,8 +134,7 @@ class WakeWord:
         try:
             import openwakeword.model as oww
         except ImportError as e:
-            raise Unsupported("the wake word needs openwakeword (uv sync --extra wake); on Linux "
-                              "Python >= 3.12 its tflite-runtime has no wheels") from e
+            raise Unsupported("the wake word needs openwakeword (uv sync --extra wake)") from e
 
         from .models import MODELS, wakeword_models
 
