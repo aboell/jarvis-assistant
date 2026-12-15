@@ -68,6 +68,12 @@ piper = [
 phonon = [
     "ptts>=0.8.5",
 ]
+# Cohere Transcribe 2.0 Nano speech recognition ([voice] stt_engine = "cohere"): uv sync --extra cohere
+# (PyPI's Windows PyTorch is CPU-only)
+cohere = [
+    "torch>=2.6",
+    "transformers[audio]>=5.27",
+]
 
 [build-system]
 requires = ["uv_build>=0.13.9,<0.14.0"]

@@ -14,5 +14,8 @@ Third-party parts:
 - Phonon (the optional "phonon" extra): the gradium/phonon-31m-en model is
   Apache-2.0 and its ptts runtime is MIT OR Apache-2.0; both download only if
   you ask for it (uv sync --extra phonon).
+- Cohere Transcribe (the optional "cohere" extra): the
+  CohereLabs/cohere-transcribe-2.0-nano model is Apache-2.0; it and PyTorch
+  (BSD-3-Clause) download only if you ask for it (uv sync --extra cohere).
 Other Python packages Jarvis uses are installed from PyPI under their own
 licenses.

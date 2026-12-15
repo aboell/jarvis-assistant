@@ -6,7 +6,7 @@ you own**:
 | Part | Engine | Runs on |
 |---|---|---|
 | Brain (language model, tool calling) | Any OpenAI-compatible local server: **LM Studio** or **Ollama** on this computer, a model server elsewhere on your network, or one reached over SSH. Optionally **Claude** through your own Claude subscription | Your GPU / CPU |
-| Speech-to-text | **faster-whisper** | CPU |
+| Speech-to-text | **faster-whisper** (or **Cohere Transcribe**, an optional extra) | CPU |
 | Text-to-speech | **Kokoro** (or **Phonon** or **Piper**, optional extras) | CPU |
 | Wake word ("hey jarvis") | **openWakeWord** | CPU |
 | Memory search (embeddings) | an embedding model on the same local server | GPU / CPU |
@@ -386,6 +386,20 @@ a backend ("use this PC to open Spotify") aren't treated as switches.
 
 In wake mode, after Jarvis answers it keeps listening ~5 s for a follow-up, so
 you can continue the conversation without repeating the wake word.
+
+### Languages
+
+Jarvis can listen, answer and show its screen in more than one language. English and Spanish are built
+in: set `[voice] languages = ["en", "es"]` (the main one first), or tick them under SETTINGS > VOICE >
+LANGUAGES, which also picks each language's voice and plays a sample. Each spoken request's language is
+detected and answered in; the **Language** switch under AUDIO on CORE fixes one instead, and the HUD's
+text follows it (`src/jarvis/languages/ui/<code>.json`). What people wrote (replies, texts, names) isn't
+translated. Spanish is spoken by Kokoro (`em_alex`, `em_santa`, `ef_dora`); Phonon and Piper are English
+only. Whisper `.en` models are English only, so with other languages the multilingual twin is used
+(`base.en` becomes `base`); the optional **Cohere Transcribe** (`stt_engine = "cohere"`,
+`uv sync --extra cohere`) hears other languages and noisy rooms better at about the same speed on a fast
+desktop CPU, using ~1.8 GB more RAM. Adding a language is a file for speech and one for the screen:
+[docs/adding-a-language.md](docs/adding-a-language.md).
 
 ## Web HUD
 

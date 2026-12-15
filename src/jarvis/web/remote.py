@@ -892,10 +892,9 @@ class RemoteServer:
             return stt
         with self._lock:
             if self._stt is None:
-                from ..voice.stt import Transcriber
+                from ..voice.stt import make_transcriber
 
-                v = self.cfg.voice
-                self._stt = Transcriber(v.stt_model, v.stt_device, v.stt_compute_type, v.vocabulary, v.corrections)
+                self._stt = make_transcriber(self.cfg.voice)
             return self._stt
 
     @staticmethod

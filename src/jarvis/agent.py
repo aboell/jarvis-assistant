@@ -10,6 +10,7 @@ from typing import Callable
 
 from openai import OpenAI
 
+from . import languages
 from .config import Config, assert_local_llm
 from .tools import ToolRegistry
 
@@ -252,7 +253,8 @@ class Agent:
             user=a.user_name or "the user",
             persona=persona(a),
             tz=datetime.now().astimezone().strftime("%Z, UTC%z"),
-            home_line=f"The user's home location is {a.home_location}.\n" if a.home_location else "",
+            home_line=(f"The user's home location is {a.home_location}.\n" if a.home_location else "")
+            + languages.prompt_line(self.cfg),
             style=STYLE_VOICE if (self.voice if voice is None else voice) else STYLE_TEXT,
             memory=self._memory_block(),
         )
@@ -900,7 +902,11 @@ class Agent:
 
         self.tools.prev_turn_text, self.tools.prev_turn_at = self.tools.turn_text, self.tools.turn_at
         self.tools.turn_text, self.tools.turn_at = text, _t.time()
-        self.history.append({"role": "user", "content": f"{text}{self._relevant_notes(text)}\n\n(Current time: {now})"})
+        # with several languages ([voice] languages), the one this request was spoken in: reply in it
+        spoken = getattr(self, "spoken_language", "")
+        said_in = f"; spoken in {spoken}" if spoken else ""
+        self.history.append({"role": "user",
+                             "content": f"{text}{self._relevant_notes(text)}\n\n(Current time: {now}{said_in})"})
         if self.mode == "claude" and self.claude:
             return self._ask_claude(on_text)
         if self.mode == "chatgpt" and self.chatgpt:

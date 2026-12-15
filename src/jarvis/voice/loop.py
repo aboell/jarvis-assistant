@@ -13,21 +13,20 @@ import numpy as np
 import sounddevice as sd
 from rich.console import Console
 
-from .. import switching
-from .stt import HALLUCINATIONS, Listener, Microphone, Transcriber, WakeWord, find_device  # noqa: F401
+from .. import languages, switching
+from .stt import (HALLUCINATIONS, Listener, Microphone, Transcriber, WakeWord, find_device,  # noqa: F401
+                  make_transcriber)
 from .tts import Speaker
 
 log = logging.getLogger(__name__)
 console = Console()
 
-# Whisper sometimes "hears" these in silence or noise.
-YES = re.compile(r"\b(yes|yeah|yep|yup|sure|confirm|confirmed|do it|go ahead|affirmative|please do|ok|okay)\b", re.I)
-NO = re.compile(r"\b(no|nope|don't|do not|cancel|stop|negative)\b", re.I)
-EXIT = re.compile(r"^\s*(goodbye|good bye|shut down|stop listening|go to sleep|that's all)\b", re.I)
+# The English words (each language's are in languages/<code>.py; run() uses those of every listed one)
+_EN = [languages.get("en")]
+YES, NO = languages.words(_EN, "yes"), languages.words(_EN, "no")
+EXIT = languages.exit_regex(_EN)
 # Whole-utterance "be quiet" commands: stop and say nothing.
-HUSH = re.compile(r"^\s*(?:(?:ok(?:ay)?|jarvis|please)[,.]?\s+)*(?:stop(?:\s+(?:it|talking|reading|that))?|"
-                  r"never\s*mind|cancel(?:\s+that)?|(?:that's|that\s+is)\s+enough|enough|quiet|be\s+quiet|"
-                  r"shush|hush|shut\s+up|skip\s+it)\s*(?:please|now|thanks?(?:\s+you)?)?\s*[.!]*\s*$", re.I)
+HUSH = languages.hush_regex(_EN)
 
 
 class _NullUI:
@@ -96,12 +95,19 @@ def _session(cfg, wake: bool, ui, stop: threading.Event, ctl=None, hub=None) -> 
 
     from ..startup_progress import StartupProgress
 
+    # the languages Jarvis listens and speaks in ([voice] languages; English only by default)
+    langs = languages.enabled(cfg)
+    yes_rx, no_rx = languages.words(langs, "yes"), languages.words(langs, "no")
+    exit_rx, hush_rx = languages.exit_regex(langs), languages.hush_regex(langs)
+    heard_nothing = languages.hallucinations(langs) | HALLUCINATIONS
+
     progress = StartupProgress(lambda text: ui.set("thinking", text + "…"))
     progress.step("Loading the voice models")
     with console.status("[cyan]Loading voice models (first run downloads them)...[/]"):
         speaker = Speaker(v.tts_voice, output_device=out_dev, speed=v.tts_speed, engine=v.tts_engine,
                           comma_pause=v.comma_pause)
-        stt = Transcriber(v.stt_model, v.stt_device, v.stt_compute_type, v.vocabulary, v.corrections)
+        languages.setup_speaker(cfg, speaker)            # a voice for each language after the main one
+        stt = make_transcriber(v, languages=[lang.code for lang in langs])
         mic = Microphone(in_dev)
         listener = Listener(mic, v.silence_seconds, v.max_utterance_seconds)
         waker = WakeWord(v.wake_word, v.wake_threshold) if wake else None
@@ -128,8 +134,17 @@ def _session(cfg, wake: bool, ui, stop: threading.Event, ctl=None, hub=None) -> 
         if not muted():
             chime(out_dev, freq=freq)
 
-    def speak(text: str, barge: bool = False) -> None:
-        """Say `text`. barge=True (replies) lets the wake word interrupt it. Nothing at all while muted."""
+    def forced_language() -> str | None:
+        """The HUD's language switch: a code when it's set to one language, None on AUTO."""
+        return ctl.forced_language() if ctl is not None and hasattr(ctl, "forced_language") else None
+
+    def lang_now():
+        """The Language of the request being answered (the main one for typed requests)."""
+        return speaker.language(turn.get("lang"))
+
+    def speak(text: str, barge: bool = False, lang: str | None = None) -> None:
+        """Say `text`. barge=True (replies) lets the wake word interrupt it. Nothing at all while muted.
+        `lang`: the language code it's in (None: the main language, e.g. announcements)."""
         if muted():
             return
         if not barge:
@@ -141,7 +156,7 @@ def _session(cfg, wake: bool, ui, stop: threading.Event, ctl=None, hub=None) -> 
             else:
                 mic.paused = True      # don't transcribe our own voice
             try:
-                speaker.say(text)
+                speaker.say(text, lang)
             finally:
                 speaking.clear()
                 time.sleep(0.2)
@@ -159,9 +174,12 @@ def _session(cfg, wake: bool, ui, stop: threading.Event, ctl=None, hub=None) -> 
             return ""
         ui.set("thinking", "Transcribing…")
         t = time.perf_counter()
-        text = stt.transcribe(audio)
-        log.info("STT %.1fs audio -> %.2fs: %r", len(audio) / 16000, time.perf_counter() - t, text)
-        return "" if text.lower().strip(" .!?,") in HALLUCINATIONS else text
+        text = stt.transcribe(audio, language=forced_language())
+        lang = getattr(stt, "last_language", None)
+        turn["lang"] = lang if len(langs) > 1 else None
+        log.info("STT %.1fs audio -> %.2fs%s: %r", len(audio) / 16000, time.perf_counter() - t,
+                 f" ({lang})" if len(langs) > 1 else "", text)
+        return "" if text.lower().strip(" .!?,¿¡") in heard_nothing else text
 
     active = {"stream": None}  # speech stream for the reply in progress
 
@@ -229,10 +247,30 @@ def _session(cfg, wake: bool, ui, stop: threading.Event, ctl=None, hub=None) -> 
         console.print(f"[bold yellow]Confirm:[/] {question}")
         if ctl is not None and (turn["source"] == "web" or not ctl.mic_enabled.is_set() or muted()):
             return ctl.ask_confirm(question)
-        speak(question + " Yes or no?")
+        # the question comes from a tool, in the main language; the answer may be in any listed language
+        speak(question + " " + langs[0].say("yes_or_no"))
+        lang = turn.get("lang")
         ans = listen(6.0)
+        turn["lang"] = lang                  # the rest of the reply stays in the request's language
         console.print(f"[dim]  heard: {ans or '(nothing)'}[/]")
-        return bool(ans) and bool(YES.search(ans)) and not NO.search(ans)
+        return bool(ans) and bool(yes_rx.search(ans)) and not no_rx.search(ans)
+
+    if ctl is not None:
+        ctl.set_languages(langs)                   # the HUD's language switch: AUTO or one of these
+
+        def play_sample(code: str, voice: str) -> str:
+            """SETTINGS > VOICE > LANGUAGES ▶: say the language's sample line with `voice` on this PC."""
+            lang = languages.get(code)
+            engine = lang.engine_of(voice)
+            if engine is None:
+                raise ValueError(f"{voice} isn't a {lang.name} voice")
+            if muted():
+                raise ValueError("Speak is off on the HUD")
+            with speak_lock:
+                speaker.preview(engine, voice, lang.say("sample"), code)
+            return f"{lang.name}: {voice} ({engine})"
+
+        ctl.on_sample = play_sample
 
     progress.step("Setting up the tools and connections")
     agent, memory = build(cfg, voice=True, confirm=confirm)
@@ -260,6 +298,11 @@ def _session(cfg, wake: bool, ui, stop: threading.Event, ctl=None, hub=None) -> 
         agent.warm_up(progress=step)    # cache the system prompt + tools
         step("Getting the voice ready")
         speaker.synthesize("Ready.")    # first Kokoro call is slower
+        for lang in langs[1:]:
+            try:
+                speaker.synthesize(lang.native, lang.code)   # each extra language's voice too
+            except Exception as e:
+                log.warning("the %s voice failed its warm-up: %s", lang.name, e)
     progress.done()
 
     def on_due(r):
@@ -324,14 +367,21 @@ def _session(cfg, wake: bool, ui, stop: threading.Event, ctl=None, hub=None) -> 
     def handle(text: str, source: str = "voice", after_barge: bool = False) -> bool:
         """Process one request. Returns False to quit."""
         turn["source"] = source
+        forced = forced_language()
+        if source != "voice":
+            turn["lang"] = forced            # typed or from the car: the switch's language, else the main one
+        lang = lang_now()
+        lang_code = turn.get("lang")
+        # with several languages, the AI is told which one this request was in (it replies in it)
+        agent.spoken_language = lang.name if len(langs) > 1 and (source == "voice" or forced) else ""
         console.print(f"[bold green]You{' (web)' if source == 'web' else ''}:[/] {text}")
         publish({"type": "user", "text": text, "source": source})
-        if EXIT.search(text) and source == "voice":
-            speak("Very good. Signing off.")
+        if exit_rx.search(text) and source == "voice":
+            speak(lang.say("signing_off"), lang=lang_code)
             return False
         interrupted.clear()
         barged.clear()
-        if after_barge and HUSH.match(text):
+        if after_barge and hush_rx.match(text):
             # "stop" / "never mind" (e.g. right after cutting a reply off): just go quiet
             ui.set("idle", "")
             return True
@@ -365,7 +415,7 @@ def _session(cfg, wake: bool, ui, stop: threading.Event, ctl=None, hub=None) -> 
                 return
             # Stream the answer into speech as it is generated.
             if active["stream"] is None:
-                active["stream"] = speaker.stream()
+                active["stream"] = speaker.stream(lang_code)
                 start_speaking()
                 ui.set("speaking", "")
             active["stream"].feed(delta)
@@ -379,7 +429,7 @@ def _session(cfg, wake: bool, ui, stop: threading.Event, ctl=None, hub=None) -> 
             ui.set("error", str(e)[:100])
             from ..agent import explain_llm_error
 
-            reply = explain_llm_error(e) or "Sorry, I couldn't reach my language model."
+            reply = explain_llm_error(e) or lang.say("no_model")
             console.print(f"[red]{e}[/]")
         log.info("turn %.2fs via %s", time.perf_counter() - t0, agent.last_backend)
         streamed = "".join(spoken).strip()
@@ -407,7 +457,7 @@ def _session(cfg, wake: bool, ui, stop: threading.Event, ctl=None, hub=None) -> 
             # Nothing was streamed (e.g. a declined action): speak the reply now.
             finish_active_stream()
             speaking.clear()
-            speak(reply or "I don't have an answer for that.", barge=True)
+            speak(reply or lang.say("no_answer"), barge=True, lang=lang_code)
         speaking.clear()
         mic.flush()
         mic.paused = False

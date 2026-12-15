@@ -36,13 +36,17 @@ _PHONE = re.compile(
     r"|(?<![\w$.,:/(+-])(?P<lp>\d{3})-(?P<ll>\d{4})(?![\w$/-]|[.,:]\d)")
 
 
-def _digits(s: str) -> str:
-    return " ".join(_DIGIT[int(c)] for c in s)
+def _digits(s: str, words=_DIGIT) -> str:
+    return " ".join(words[int(c)] for c in s)
 
 
-def speak_phone_numbers(text: str) -> str:
+def speak_phone_numbers(text: str, digits=_DIGIT) -> str:
     """Phone numbers digit by digit, with a pause between the groups ("402" is "four zero two", not "four
-    hundred two"): "(402) 555-1234" -> "four zero two, five five five, one two three four"."""
+    hundred two"): "(402) 555-1234" -> "four zero two, five five five, one two three four". `digits`: the
+    words for zero..nine in the language being spoken."""
+    def _digits(s: str) -> str:
+        return " ".join(digits[int(c)] for c in s)
+
     def say(m: re.Match) -> str:
         if m.group("bare"):
             b = m.group("bare")
@@ -53,12 +57,17 @@ def speak_phone_numbers(text: str) -> str:
         else:
             groups = [m.group("a1") or m.group("a2"), m.group("p"), m.group("l")]
             one = m.group("one")
-        return ("one, " if one else "") + ", ".join(_digits(g) for g in groups)
+        return (digits[1] + ", " if one else "") + ", ".join(_digits(g) for g in groups)
     return _PHONE.sub(say, text)
 
 
-def clean_for_speech(text: str) -> str:
-    """Strip Markdown and other things that sound bad when read aloud."""
+def clean_for_speech(text: str, lang=None) -> str:
+    """Strip Markdown and other things that sound bad when read aloud. `lang`: the languages.Language being
+    spoken (English when None), for its digits, degrees and its own extra rules."""
+    if lang is None:
+        from ..languages import get
+
+        lang = get("en")
     t = re.sub(r"</?tool_call>.*", " ", text, flags=re.S)
     t = re.sub(r"```.*?```", " ", t, flags=re.S)
     t = re.sub(r"`([^`]*)`", r"\1", t)
@@ -69,11 +78,12 @@ def clean_for_speech(text: str) -> str:
     t = re.sub(r"\((?:" + _STAGE + r")[^)\n]{0,30}\)", " ", t, flags=re.I)
     t = re.sub(r"[*_#>|~]+", "", t)
     t = re.sub(r"^\s*[-•]\s+", "", t, flags=re.M)
-    # read letter by letter: Kokoro says "ETA" as "eeter" and a lone "A" as "uh"; "Eigh" is its "ay"
-    t = re.sub(r"\bETA(s?)\b", lambda m: "E-T-Eigh" + ("s" if m.group(1) else ""), t)
-    t = speak_phone_numbers(t)             # "402" in a phone number is "four zero two", not "four hundred two"
+    if lang.clean:
+        t = lang.clean(t)                  # the language's own (English: "ETA" letter by letter)
+    t = speak_phone_numbers(t, lang.digits)   # "402" in a phone number is "four zero two", not "four hundred two"
     t = pronounce.apply(t)                 # the user's own ("Siobhan is pronounced Shivawn"), from memory notes
-    t = t.replace("°F", " degrees").replace("°C", " degrees Celsius").replace("°", " degrees")
+    f, c, bare = lang.degrees
+    t = t.replace("°F", f).replace("°C", c).replace("°", bare)
     t = re.sub(r"\s+", " ", t)
     return t.strip()
 
@@ -151,10 +161,16 @@ class _PhononEngine:
     catalog download from Hugging Face the first time. Voices are catalog names (British men: Alfie, Edwin,
     Hugh, Spencer, Teddy, Toby). It has no speed setting, so speed is applied by resampling the pace."""
 
+    _shared = None                   # one loaded model for every Phonon voice
+    _shared_lock = threading.Lock()
+
     def __init__(self, voice: str, speed: float):
         import ptts
 
-        self.t = ptts.TTS(lang="en", quant="q8")
+        with _PhononEngine._shared_lock:
+            if _PhononEngine._shared is None:
+                _PhononEngine._shared = ptts.TTS(lang="en", quant="q8")
+        self.t = _PhononEngine._shared
         self.voice = voice if voice and not voice[:3].endswith("_") else PHONON_DEFAULT
         self.speed = speed
         self.sample_rate = self.t.sample_rate
@@ -213,18 +229,37 @@ class _PiperEngine:
         return np.concatenate(chunks) if chunks else np.zeros(0, np.int16)
 
 
+# Kokoro's voice names start with their language: af_/am_ American, bf_/bm_ British, ef_/em_ Spanish...
+KOKORO_LANG = {"a": "en-us", "b": "en-gb", "e": "es", "f": "fr-fr", "h": "hi", "i": "it", "j": "ja",
+               "p": "pt-br", "z": "cmn"}
+_kokoro_model = None
+_kokoro_lock = threading.Lock()
+
+
+def kokoro_lang(voice: str) -> str:
+    return KOKORO_LANG.get(voice[:1], "en-us")
+
+
+def _kokoro():
+    """One Kokoro model for every voice and language (it's ~300 MB)."""
+    global _kokoro_model
+    with _kokoro_lock:
+        if _kokoro_model is None:
+            from kokoro_onnx import Kokoro
+
+            from .models import kokoro_files
+
+            model, voices = kokoro_files()                # downloaded into models/kokoro the first time
+            _kokoro_model = Kokoro(str(model), str(voices))
+        return _kokoro_model
+
+
 class _KokoroEngine:
     def __init__(self, voice: str, speed: float):
-        from kokoro_onnx import Kokoro
-
-        from .models import kokoro_files
-
-        model, voices = kokoro_files()                    # downloaded into models/kokoro the first time
-        self.k = Kokoro(str(model), str(voices))
+        self.k = _kokoro()
         self.voice = voice
         self.speed = speed
-        # bf_/bm_ = British, af_/am_ = American
-        self.lang = "en-gb" if voice[:1] == "b" else "en-us"
+        self.lang = kokoro_lang(voice)
         self.sample_rate = 24000
 
     def synth(self, text: str) -> np.ndarray:
@@ -233,26 +268,34 @@ class _KokoroEngine:
         return (np.clip(audio, -1, 1) * 32767).astype(np.int16)
 
 
+def _make_engine(engine: str, voice: str, speed: float):
+    engine = (engine or "kokoro").lower()
+    # Piper and Phonon are optional extras; a config asking for one that isn't installed gets Kokoro
+    if engine == "phonon" and not phonon_installed():
+        log.warning("the Phonon voice isn't installed (uv sync --extra phonon); using Kokoro's %s instead",
+                    KOKORO_FALLBACK)
+        engine, voice = "kokoro", KOKORO_FALLBACK
+    elif engine not in ("kokoro", "phonon") and not piper_installed():
+        log.warning("the Piper voice isn't installed (uv sync --extra piper); using Kokoro's %s instead",
+                    KOKORO_FALLBACK)
+        engine, voice = "kokoro", KOKORO_FALLBACK
+    if engine == "kokoro":
+        return _KokoroEngine(voice, speed)
+    if engine == "phonon":
+        return _PhononEngine(voice, speed)
+    return _PiperEngine(voice, speed)
+
+
 class Speaker:
     def __init__(self, voice: str = "bm_george", output_device=None,
                  speed: float = 1.0, engine: str = "kokoro", comma_pause: float = 0.5):
         self.comma_pause = comma_pause   # pauses inside a sentence, as a fraction of the voice's own
-        engine = engine.lower()
-        # Piper and Phonon are optional extras; a config asking for one that isn't installed gets Kokoro
-        if engine == "phonon" and not phonon_installed():
-            log.warning("the Phonon voice isn't installed (uv sync --extra phonon); using Kokoro's %s instead",
-                        KOKORO_FALLBACK)
-            engine, voice = "kokoro", KOKORO_FALLBACK
-        elif engine not in ("kokoro", "phonon") and not piper_installed():
-            log.warning("the Piper voice isn't installed (uv sync --extra piper); using Kokoro's %s instead",
-                        KOKORO_FALLBACK)
-            engine, voice = "kokoro", KOKORO_FALLBACK
-        if engine == "kokoro":
-            self.engine = _KokoroEngine(voice, speed)
-        elif engine == "phonon":
-            self.engine = _PhononEngine(voice, speed)
-        else:
-            self.engine = _PiperEngine(voice, speed)
+        self.engine = _make_engine(engine, voice, speed)   # the main language's
+        self.speed = speed
+        # other languages' engines, by code ("es"): add_language(); and the languages.Language objects
+        self.engines: dict = {}
+        self.languages: dict = {}
+        self.main_language = None      # the Language spoken by self.engine (English when None)
         self.output_device = output_device
         self._lock = threading.Lock()
         self._stop = threading.Event()
@@ -261,35 +304,75 @@ class Speaker:
         self.on_piece = None
         self.ducker = None   # voice/duck.Ducker: lowers other apps' volume while this speaks
 
+    def add_language(self, lang, engine: str, voice: str) -> None:
+        """Speak `lang` (a languages.Language) with its own engine and voice, e.g. Spanish with Kokoro's
+        em_alex. Kokoro's model is shared, so an extra Kokoro language costs no more memory."""
+        self.languages[lang.code] = lang
+        self.engines[lang.code] = _make_engine(engine, voice, self.speed)
+
+    def engine_for(self, code: str | None):
+        main = getattr(self, "main_language", None)
+        code = code or (main.code if main else None)
+        return getattr(self, "engines", {}).get(code, self.engine) if code else self.engine
+
+    def preview(self, engine: str, voice: str, text: str, lang: str | None = None) -> None:
+        """Say `text` with any voice (the SETTINGS language picker's sample button), loading it the first
+        time; the voices Jarvis speaks with don't change."""
+        cache = self.__dict__.setdefault("_previews", {})
+        e = cache.get((engine, voice))
+        if e is None:
+            e = cache[(engine, voice)] = _make_engine(engine, voice, getattr(self, "speed", 1.0))
+        self._stop.clear()
+        s = SpeechStream(self, lang, engine=e)
+        s.feed(text)
+        s.finish()
+
+    def language(self, code: str | None):
+        """The languages.Language for `code` (None: the main one, English unless set)."""
+        from ..languages import get
+
+        known = getattr(self, "languages", {})
+        if code in known:
+            return known[code]
+        return getattr(self, "main_language", None) if code is None and getattr(self, "main_language", None) \
+            else get(code or "en")
+
     @property
     def sample_rate(self) -> int:
         return self.engine.sample_rate
 
-    def synthesize(self, text: str) -> np.ndarray:
-        return tighten(self.engine.synth(text), self.sample_rate, self.comma_pause)
+    def synthesize(self, text: str, lang: str | None = None) -> np.ndarray:
+        e = self.engine_for(lang)
+        return tighten(e.synth(text), e.sample_rate, self.comma_pause)
 
-    def say(self, text: str) -> None:
-        s = self.stream()
+    def say(self, text: str, lang: str | None = None) -> None:
+        s = self.stream(lang)
         s.feed(text)
         s.finish()
 
-    def stream(self) -> "SpeechStream":
-        """Start a stream: feed() text as it arrives, finish() to wait until spoken."""
+    def stream(self, lang: str | None = None) -> "SpeechStream":
+        """Start a stream: feed() text as it arrives, finish() to wait until spoken. `lang`: the language
+        code it's in (None: the main language)."""
         self._stop.clear()
-        return SpeechStream(self)
+        return SpeechStream(self, lang)
 
     def stop(self) -> None:
         self._stop.set()
 
     def set_options(self, speed: float | None = None, voice: str | None = None) -> None:
         """Change speaking pace / voice for the next things said (voice command, HUD)."""
+        if speed:
+            self.speed = speed
+            for other in getattr(self, "engines", {}).values():   # other languages keep pace with the main one
+                if hasattr(other, "speed"):
+                    other.speed = speed
         e = self.engine
         if isinstance(e, _KokoroEngine):
             if speed:
                 e.speed = speed
             if voice:
                 e.voice = voice
-                e.lang = "en-gb" if voice[:1] == "b" else "en-us"
+                e.lang = kokoro_lang(voice)
         elif isinstance(e, _PhononEngine):
             if speed:
                 e.speed = speed
@@ -312,8 +395,11 @@ class SpeechStream:
     in another, so speech starts as soon as the first sentence is known.
     """
 
-    def __init__(self, speaker: Speaker):
+    def __init__(self, speaker: Speaker, lang: str | None = None, engine=None):
         self.sp = speaker
+        # the language this is spoken in: its engine and voice, and its speech clean-up rules
+        self.engine = engine or (speaker.engine_for(lang) if hasattr(speaker, "engine_for") else speaker.engine)
+        self.lang = speaker.language(lang) if hasattr(speaker, "language") else None
         self.buf = ""
         self.spoke_anything = False
         self.sentences: queue.Queue = queue.Queue()
@@ -362,7 +448,7 @@ class SpeechStream:
         self.buf = b[rest:]
 
     def _push(self, sentence: str, pause: bool = True) -> None:
-        s = clean_for_speech(sentence)
+        s = clean_for_speech(sentence, self.lang)
         if s:
             self.spoke_anything = True
             self.sentences.put((s, pause))
@@ -381,8 +467,8 @@ class SpeechStream:
                 return
             s, pause = item
             try:
-                a = self.sp.engine.synth(s)
-                a = tighten(a, self.sp.engine.sample_rate, getattr(self.sp, "comma_pause", 0.5))
+                a = self.engine.synth(s)
+                a = tighten(a, self.engine.sample_rate, getattr(self.sp, "comma_pause", 0.5))
                 self.audio.put((a, pause, s))
             except Exception:
                 pass
@@ -400,7 +486,7 @@ class SpeechStream:
         item = self.audio.get()
         if item is None or self.sp._stop.is_set():
             return
-        sr = self.sp.sample_rate
+        sr = self.engine.sample_rate
         gap = np.zeros(int(sr * 0.08), np.int16)  # natural pause between sentences
         block = 1024
         with self.sp._lock, sd.OutputStream(samplerate=sr, channels=1, dtype="int16",

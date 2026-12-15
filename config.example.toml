@@ -152,6 +152,12 @@ paint = "mspaint.exe"
 settings = "ms-settings:"
 
 [voice]
+# Speech recognition engine: "whisper" (faster-whisper, below) or "cohere" (Cohere Transcribe 2.0 Nano,
+# Apache-2.0: more accurate, especially in other languages and with noise, about as fast as base.en on a
+# fast desktop CPU; ~1.8 GB of RAM). Cohere is optional: install it with `uv sync --extra cohere` (PyTorch,
+# a large download); the model (~900 MB) downloads into models/ on first use. Without it installed,
+# Jarvis uses Whisper. Meeting notes always use Whisper (they need its timestamps).
+stt_engine = "whisper"
 # Speech-to-text (faster-whisper). Runs on the CPU so the GPU stays free for
 # the language model. Options: tiny.en, base.en, small.en, medium.en,
 # distil-large-v3. Bigger = more accurate but slower (on a fast desktop CPU:
@@ -195,6 +201,13 @@ max_utterance_seconds = 20
 follow_up_seconds = 5
 # Names and words speech recognition should expect (desk mic and the phone app)
 # vocabulary = ["Smith", "Jane Smith", "Springfield"]
+# Languages Jarvis listens and answers in, the main one first: "en" English, "es" Spanish (one file each in
+# src/jarvis/languages; docs/adding-a-language.md). With more than one, each spoken request's language is
+# detected (or fixed with the HUD's Language switch) and the screen follows it. Whisper .en models are
+# English only: with other languages the multilingual twin is used (base.en -> base).
+languages = ["en"]
+# A voice per extra language (else the language's default, e.g. Kokoro's em_alex for Spanish)
+# language_voices = { es = "em_alex" }
 
 # [voice.corrections]
 # What speech recognition hears = what you meant (whole words, any case)

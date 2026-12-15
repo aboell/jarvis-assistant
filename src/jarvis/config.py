@@ -80,6 +80,7 @@ class AssistantConfig:
 
 @dataclass
 class VoiceConfig:
+    stt_engine: str = "whisper"     # "whisper", or "cohere" (Cohere Transcribe 2.0 Nano, optional)
     stt_model: str = "small.en"
     stt_device: str = "cpu"
     stt_compute_type: str = "int8"
@@ -107,6 +108,10 @@ class VoiceConfig:
     vocabulary: list = field(default_factory=list)
     # Fix-ups applied to every transcript, whole words, any case: {"Jane Smyth" = "Jane Smith"}
     corrections: dict = field(default_factory=dict)
+    # Languages Jarvis listens and replies in, the main one first (src/jarvis/languages/<code>.py)
+    languages: list = field(default_factory=lambda: ["en"])
+    # A voice per extra language, e.g. {es = "em_alex"} (else the language module's default)
+    language_voices: dict = field(default_factory=dict)
 
 
 @dataclass

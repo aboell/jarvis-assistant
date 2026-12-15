@@ -133,6 +133,8 @@ class WebServer:
             web.post("/api/message", self.message),
             web.post("/api/talk", self.talk),
             web.post("/api/stop", self.stop_speaking),
+            web.get("/api/languages", self.languages_get),
+            web.post("/api/languages/sample", self.languages_sample),
             web.post("/api/presence", self.presence),
             web.post("/api/confirm", self.confirm),
             web.get("/api/telemetry", self.telemetry),
@@ -351,6 +353,15 @@ class WebServer:
             log.exception("home brand commands")
             cmds = []
         page = page.replace('"__JARVIS_HOME_CMDS__"', json.dumps(cmds).replace("</", "<\\/"))
+        # the on-screen text in the HUD's language: the switch's language, else the main one (i18n.js)
+        from .. import languages
+
+        ctl = getattr(self, "ctl", None)
+        ui_lang = (ctl.forced_language() if hasattr(ctl, "forced_language") else None) \
+            or languages.enabled(self.cfg)[0].code
+        page = page.replace('"__JARVIS_UI__"', json.dumps(languages.ui_text(ui_lang), ensure_ascii=False)
+                            .replace("</", "<\\/"))
+        page = page.replace('<html lang="en">', f'<html lang="{ui_lang}">')
         for key, value in (("__JARVIS_NAME_UP__", name.upper()), ("__JARVIS_NAME__", name),
                            ("__JARVIS_WAKE_UP__", wake.upper()), ("__JARVIS_WAKE__", wake)):
             page = page.replace(key, _html.escape(value))
@@ -408,6 +419,33 @@ class WebServer:
 
     async def stop_speaking(self, request):
         return web.json_response({"stopped": self.ctl.request_stop()})
+
+    # ------------------------------------------------------------ SETTINGS > VOICE > LANGUAGES
+    async def languages_get(self, request):
+        """Every language Jarvis has a module for, with its voices (the picker's choices)."""
+        from .. import languages
+
+        cat = languages.catalog(self.cfg)
+        for item in cat["languages"]:
+            item["defaults"] = dict(languages.get(item["code"]).voices)
+        return web.json_response(cat, headers={"Cache-Control": "no-store"})
+
+    async def languages_sample(self, request):
+        """▶ in the picker: Jarvis says the language's sample line with that voice on this PC."""
+        if not self._origin_ok(request):
+            return web.json_response({"error": "forbidden"}, status=403)
+        body = await request.json()
+        play = getattr(self.ctl, "on_sample", None)
+        if play is None:
+            return web.json_response({"ok": False, "error": "The voice isn't running (text mode)."}, status=409)
+        try:
+            said = await asyncio.to_thread(play, str(body.get("code", "")), str(body.get("voice", "")))
+        except (KeyError, ValueError) as e:
+            return web.json_response({"ok": False, "error": str(e).strip("'\"")}, status=400)
+        except Exception as e:  # noqa: BLE001 - e.g. a voice that couldn't be loaded
+            log.warning("voice sample failed: %s", e)
+            return web.json_response({"ok": False, "error": f"Couldn't play it: {e}"}, status=500)
+        return web.json_response({"ok": True, "said": said})
 
     # ------------------------------------------------------------ SETTINGS (config.toml)
     async def config_get(self, request):

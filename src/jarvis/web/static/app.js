@@ -416,12 +416,42 @@
     $("mic-sub").textContent = settings.voice_available
       ? (settings.mic ? `Live · wake word "${J.wake || "Hey Jarvis"}"` : `Muted — ${NAME} isn't listening`)
       : "Voice not running (text mode)";
+    renderLanguage();
     // collapsed AUDIO: one line, green = on, red = off
     const micOn = settings.voice_available && settings.mic, spkOn = settings.voice_available && settings.speak;
+    const langs = settings.languages || [], lang = settings.language || "auto";
     $("audio-mini").innerHTML = `<span title="Microphone ${micOn ? "on" : "off"}"><i class="dot ${micOn ? "ok" : "bad"}"></i>MICROPHONE</span>`
-      + `<span title="Speakers (spoken replies) ${spkOn ? "on" : "off"}"><i class="dot ${spkOn ? "ok" : "bad"}"></i>SPEAKERS</span>`;
+      + `<span title="Speakers (spoken replies) ${spkOn ? "on" : "off"}"><i class="dot ${spkOn ? "ok" : "bad"}"></i>SPEAKERS</span>`
+      + (langs.length > 1 ? `<span class="lang-mini" title="Language: ${lang === "auto" ? "detected per request" : esc(langName(lang))}">${esc(lang.toUpperCase())}</span>` : "");
     renderIntelMini();
     renderLink();
+  }
+
+  // ------------------------------------------------------------------ language switch (AUDIO)
+  // AUTO: each spoken request's language is detected and answered in. A language: Jarvis hears and answers
+  // in it, typed requests too. Shown with two or more [voice] languages (SETTINGS > VOICE > LANGUAGES).
+  const langName = (code) => ((settings.languages || []).find((l) => l.code === code) || { name: code }).name;
+  function renderLanguage() {
+    const langs = settings.languages || [], row = $("lang-row"), seg = $("lang-seg");
+    // the page's own text follows the switch (the main language on AUTO): reload in the new language
+    if (langs.length) {
+      const ui = settings.language && settings.language !== "auto" ? settings.language : langs[0].code;
+      if (J.uiLang && ui !== J.uiLang) { location.reload(); return; }
+    }
+    row.hidden = !(settings.voice_available && langs.length > 1);
+    if (row.hidden) return;
+    const cur = settings.language || "auto";
+    const want = ["auto", ...langs.map((l) => l.code)].join(",");
+    if (seg.dataset.built !== want) {                  // rebuild only when the languages change
+      seg.dataset.built = want;
+      seg.style.setProperty("--cols", String(langs.length + 1));
+      seg.innerHTML = `<button data-lang="auto" title="Detect the language of each spoken request">AUTO</button>`
+        + langs.map((l) => `<button data-lang="${esc(l.code)}" title="${esc(l.name)} (${esc(l.native)}): hear and answer in it">${esc(l.code.toUpperCase())}</button>`).join("");
+      seg.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => changeSettings({ language: b.dataset.lang })));
+    }
+    seg.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.lang === cur));
+    $("lang-sub").textContent = cur === "auto" ? "AUTO: answers in the language you speak"
+      : `${langName(cur).toUpperCase()}: hears and answers in ${langName(cur)}`;
   }
 
   // ------------------------------------------------------------------ LINK TO ... ([link]; link.py)
@@ -987,7 +1017,7 @@
   ];
   $("cmds-grid").innerHTML = COMMANDS.map(([group, rows]) => `
     <section class="cmds-group"><h3>${esc(group)}</h3>
-      ${rows.map(([say, what]) => `<button type="button" class="cmd" data-say="${esc(say)}">
+      ${rows.map(([say, what]) => `<button type="button" class="cmd" data-say="${esc(J.t ? J.t(say) : say)}">
         <span class="say">“${esc(say)}”</span><span class="what">${esc(what)}</span></button>`).join("")}
     </section>`).join("");
   function showCommands(on) {

@@ -86,6 +86,11 @@ class Controller:
         # Speak off mutes everything Jarvis would say (replies and announcements); kept across restarts so a
         # restart during a meeting doesn't turn the voice back on
         self.speak_replies = voice_enabled and self._saved_speak()
+        # the language switch: "auto" (each request's language is detected) or a code ("es") that Jarvis hears
+        # and answers in; set_languages() gives the choices (the [voice] languages), kept across restarts
+        self.language_choices: list[dict] = []
+        self.language = str(self._saved("language", "auto"))
+        self.on_sample = None                        # set by the voice session: play a voice sample
         self.mode = "auto"
         self.talk_requested = threading.Event()     # web "talk" button
         self.inbox: queue.Queue[str] = queue.Queue()  # typed messages from the web
@@ -107,6 +112,39 @@ class Controller:
             return bool(json.loads(CONTROLS_PATH.read_text(encoding="utf-8")).get("speak", True))
         except (OSError, ValueError, AttributeError):
             return True
+
+    @staticmethod
+    def _saved(key: str, default):
+        try:
+            return json.loads(CONTROLS_PATH.read_text(encoding="utf-8")).get(key, default)
+        except (OSError, ValueError, AttributeError):
+            return default
+
+    @staticmethod
+    def _save(key: str, value) -> None:
+        """Keep a HUD switch across restarts (data/controls.json), with the others saved there."""
+        try:
+            CONTROLS_PATH.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                saved = json.loads(CONTROLS_PATH.read_text(encoding="utf-8"))
+                saved = saved if isinstance(saved, dict) else {}
+            except (OSError, ValueError):
+                saved = {}
+            CONTROLS_PATH.write_text(json.dumps({**saved, key: value}), encoding="utf-8")
+        except OSError as e:
+            log.warning("couldn't save the %s setting: %s", key, e)
+
+    def set_languages(self, langs) -> None:
+        """The languages the switch offers (languages.Language objects, the main one first)."""
+        self.language_choices = [{"code": l.code, "name": l.name, "native": l.native} for l in langs]
+        if self.language != "auto" and self.language not in {c["code"] for c in self.language_choices}:
+            self.language = "auto"               # a saved choice that's no longer listed
+
+    def forced_language(self) -> str | None:
+        """The language the switch has fixed, or None (AUTO, or only one language)."""
+        if len(self.language_choices) < 2 or self.language == "auto":
+            return None
+        return self.language
 
     def request_stop(self, source: str = "web") -> bool:
         """Stop whatever Jarvis is doing now (HUD / mini window stop button, Esc): the reply being spoken
@@ -161,6 +199,8 @@ class Controller:
                       if t == "local" or getattr(self.agent, t, None)] if self.agent else ["local"],
             "mic": self.mic_enabled.is_set(),
             "speak": self.speak_replies,
+            "languages": list(self.language_choices),
+            "language": self.language,
             "voice_available": self.voice_enabled,
             "launcher": _launcher(),
             "linked_devices": list(self.linked_devices),
@@ -190,6 +230,11 @@ class Controller:
             self.link.set_fs(data["fs_source"])
         if "mic" in data and self.voice_enabled:
             (self.mic_enabled.set if data["mic"] else self.mic_enabled.clear)()
+        if "language" in data:
+            want = str(data["language"]).lower()
+            if want == "auto" or want in {c["code"] for c in self.language_choices}:
+                self.language = want
+                self._save("language", want)
         if "speak" in data and self.voice_enabled:
             self.speak_replies = bool(data["speak"])
             try:

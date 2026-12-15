@@ -5,7 +5,9 @@
 (() => {
   const J = window.JARVIS;
   const $ = (id) => document.getElementById(id);
-  const link = (s) => (J.linkify || esc)(s);            // web addresses in help open in the browser
+  // help text, in the screen's language (languages/ui/<code>.json; the help comes from config.example.toml),
+  // with web addresses opening in the browser. Translated whole before the addresses become links.
+  const link = (s) => (J.linkify || esc)(J.t ? J.t(s) : s);
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const nav = $("cfg-nav"), body = $("cfg-body"), status = $("cfg-status"), search = $("cfg-search");
   const saveBtn = $("cfg-save"), discardBtn = $("cfg-discard"), rawBtn = $("cfg-raw-btn"), restartBtn = $("cfg-restart");
@@ -248,6 +250,7 @@
         <span class="cfg-help">Asks the AI servers ${esc(J.name || "Jarvis")} is using now (the saved settings) about their models: size, context, memory, tools.</span>
         <div class="mi-list" id="cfg-models-out"></div></div>`;
     }
+    if (sec.key === "voice") html += langsHtml();
     if (sec.key === "home.nest") {
       html += `<div class="cfg-models cfg-reauth"><button class="btn primary" data-nest-signin>RE-AUTHORIZE NEST</button>
         <span class="cfg-help" id="cfg-nest-out">Opens Google's sign-in page in this PC's browser; choose the account that owns the thermostat and allow access.</span>
@@ -263,6 +266,108 @@
     }
     body.innerHTML = html;
     wire(sec);
+    if (sec.key === "voice") wireLangs();
+  }
+
+  // ---------------------------------------------------------------- LANGUAGES (SETTINGS > voice)
+  // Which languages Jarvis listens and answers in ([voice] languages, the main one first), and the voice for
+  // each: the main language's is tts_voice when the voice engine speaks it, the others' are language_voices.
+  // Changes go in the form like any other setting: SAVE, then RESTART JARVIS. ▶ plays the voice on this PC.
+  let langCat = null, langCatLoading = false;
+  function langState() {
+    const v = getAt(["voice"]) || {};
+    const on = Array.isArray(v.languages) && v.languages.length ? v.languages.slice() : ["en"];
+    const lv = isObj(v.language_voices) ? v.language_voices : {};
+    return { v, on, main: on[0], lv, engine: v.tts_engine || "kokoro" };
+  }
+  // the language a voice speaks ("bm_daniel" -> "en"), or null for one no language lists
+  const voiceOwner = (voice) => (langCat.languages.find((x) => Object.values(x.voices).some((l) => l.includes(voice))) || {}).code || null;
+  function langVoice(L, st) {
+    const owner = voiceOwner(st.v.tts_voice);
+    const usesMain = L.code === st.main && L.defaults[st.engine] !== undefined && (owner === null || owner === L.code);
+    if (usesMain) return { usesMain, voice: st.v.tts_voice, engines: [st.engine] };
+    const first = L.defaults[st.engine] !== undefined ? st.engine : Object.keys(L.defaults)[0];
+    return { usesMain, voice: st.lv[L.code] || L.defaults[first], engines: Object.keys(L.voices) };
+  }
+  function langsHtml() {
+    if (!langCat) {
+      if (!langCatLoading) {
+        langCatLoading = true;
+        J.api("/api/languages").then((c) => { langCat = c; if (current === "voice") renderBody(); })
+          .catch(() => { langCat = { languages: [], error: true }; if (current === "voice") renderBody(); })
+          .finally(() => { langCatLoading = false; });
+      }
+      return `<div class="cfg-langs"><h4>LANGUAGES</h4><span class="cfg-help">Loading…</span></div>`;
+    }
+    if (langCat.error || !langCat.languages.length) return "";
+    const st = langState();
+    const stt = String(st.v.stt_model || "");
+    const cohere = String(st.v.stt_engine || "").toLowerCase() === "cohere";   // hears all its languages
+    const sttNote = !cohere && st.on.some((c) => c !== "en") && stt.endsWith(".en")
+      ? `<span class="cfg-help">Whisper <code>${esc(stt)}</code> hears English only, so Jarvis uses <code>${esc(stt.slice(0, -3))}</code> with these languages (a little slower${/^(tiny|base)\./.test(stt) ? `; <code>small</code> hears other languages better` : ""}).</span>` : "";
+    const rows = langCat.languages.map((L) => {
+      const on = st.on.includes(L.code), isMain = L.code === st.main;
+      const lv = langVoice(L, st);
+      const opts = lv.engines.map((e) => {
+        const names = L.voices[e] || [];
+        const list = names.includes(lv.voice) || e !== lv.engines[0] || !lv.voice ? names : [lv.voice, ...names];
+        return `<optgroup label="${esc(e.toUpperCase())}">${list.map((n) =>
+          `<option value="${esc(n)}" ${n === lv.voice ? "selected" : ""}>${esc(n)}</option>`).join("")}</optgroup>`;
+      }).join("");
+      const note = isMain && !lv.usesMain
+        ? `<div class="note">The main voice (${esc(st.engine)} ${esc(st.v.tts_voice || "")}) doesn't speak ${esc(L.name)}, so ${esc(L.name)} uses this voice.</div>`
+        : isMain ? `<div class="note">Main language: the voice engine's own voice (<code>tts_voice</code>). Startup, announcements and unclear speech use it.</div>` : "";
+      return `<div class="cfg-lang ${on ? "" : "off"}" data-lang="${esc(L.code)}">
+        <label class="nm"><input type="checkbox" data-lang-on ${on ? "checked" : ""} ${isMain && st.on.length === 1 ? "disabled" : ""}>
+          ${esc(L.name)} <small>${esc(L.native)} · ${esc(L.code)}</small></label>
+        <label class="main-pick ${isMain ? "on" : ""}" title="The main language"><input type="radio" name="lang-main" data-lang-main ${isMain ? "checked" : ""}>MAIN</label>
+        <select class="cfg-in" data-lang-voice title="${lv.usesMain ? "tts_voice" : `language_voices.${esc(L.code)}`}">${opts}</select>
+        <button class="btn" data-lang-play title="Hear this voice on this PC">▶</button>
+        ${note}</div>`;
+    }).join("");
+    return `<div class="cfg-langs"><h4>LANGUAGES</h4>
+      <span class="cfg-help">The languages Jarvis listens and answers in. With more than one, each spoken request's language is detected (or fixed with the Language switch under AUDIO). Add a language with a file in src/jarvis/languages (docs/adding-a-language.md).</span>
+      ${sttNote}${rows}</div>`;
+  }
+  function wireLangs() {
+    const box = body.querySelector(".cfg-langs");
+    if (!box || !langCat) return;
+    const put = (on) => { ensureAt(["voice"]).languages = on; changed(); flash("Changed in the form. SAVE, then RESTART JARVIS to use it."); };
+    box.querySelectorAll(".cfg-lang").forEach((row) => {
+      const code = row.dataset.lang, L = langCat.languages.find((x) => x.code === code);
+      row.querySelector("[data-lang-on]").onchange = (e) => {
+        const st = langState();
+        put(e.target.checked ? [...st.on.filter((c) => c !== code), code] : st.on.filter((c) => c !== code));
+      };
+      row.querySelector("[data-lang-main]").onchange = () => {
+        const st = langState();
+        put([code, ...st.on.filter((c) => c !== code)]);
+      };
+      row.querySelector("[data-lang-voice]").onchange = (e) => {
+        const st = langState(), lv = langVoice(L, st), v = ensureAt(["voice"]);
+        if (lv.usesMain) v.tts_voice = e.target.value;
+        else {
+          if (!isObj(v.language_voices)) v.language_voices = {};
+          v.language_voices[code] = e.target.value;
+        }
+        changed();
+        flash("Changed in the form. SAVE, then RESTART JARVIS to use it.");
+      };
+      row.querySelector("[data-lang-play]").onclick = async (e) => {
+        const btn = e.currentTarget, voice = row.querySelector("[data-lang-voice]").value;
+        btn.disabled = true;
+        flash(`PLAYING ${voice}… (the first time loads the voice)`);
+        try {
+          const r = await fetch("/api/languages/sample", {
+            method: "POST", headers: { "X-Jarvis-Token": J.token, "Content-Type": "application/json" },
+            body: JSON.stringify({ code, voice }),
+          });
+          const res = await r.json();
+          flash(res.ok ? `Played ${res.said}.` : `Couldn't play it: ${res.error}`, res.ok ? "good" : "bad");
+        } catch (err) { flash(`Couldn't play it (${err.message}).`, "bad"); }
+        btn.disabled = false;
+      };
+    });
   }
 
   // ---------------------------------------------------------------- RE-AUTHORIZE NEST (SETTINGS > home > nest)

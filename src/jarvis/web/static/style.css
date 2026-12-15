@@ -915,6 +915,29 @@ a.ext:hover { color: var(--cyan-soft); }
 .ha-go:hover b { text-decoration: underline; }
 .ha-acc-end { display: flex; gap: 10px; align-items: center; }
 
+/* AUDIO > Language: AUTO or one language (app.js builds the buttons from the [voice] languages) */
+.lang-row { padding: 7px 0 2px; border-top: 1px dashed var(--line); margin-top: 6px; font-size: 13px; }
+.lang-row[hidden] { display: none; }
+.lang-row .sub { color: var(--dim); font-size: 11px; display: block; margin-bottom: 6px; }
+#lang-seg { grid-auto-flow: row; grid-auto-columns: unset; grid-template-columns: repeat(var(--cols, 3), 1fr); }
+.lang-mini { color: var(--cyan-soft); }
+
+/* SETTINGS > VOICE > LANGUAGES: the language picker (settings.js) */
+.cfg-langs { border: 1px solid var(--line-strong); padding: 10px 12px; margin: 0 0 14px; }
+.cfg-langs h4 { margin: 0 0 4px; font-size: 12px; letter-spacing: .2em; color: var(--cyan-soft); font-weight: 600; }
+.cfg-langs .cfg-help { display: block; margin-bottom: 8px; }
+.cfg-lang { display: grid; grid-template-columns: minmax(130px, 1.2fr) auto minmax(150px, 1.5fr) auto; gap: 8px 12px;
+  align-items: center; padding: 7px 0; border-top: 1px dashed var(--line); font-size: 13px; }
+.cfg-lang .nm small { display: block; color: var(--dim); font-size: 11px; }
+.cfg-lang.off .nm, .cfg-lang.off select { opacity: .55; }
+.cfg-lang .main-pick { font-size: 11px; letter-spacing: .12em; color: var(--dim); display: inline-flex; gap: 5px; align-items: center; }
+.cfg-lang .main-pick.on { color: var(--cyan-soft); }
+.cfg-lang .note { grid-column: 1 / -1; font-size: 11px; color: var(--dim); margin-top: -2px; }
+@media (max-width: 620px) {
+  .cfg-lang { grid-template-columns: 1fr auto; }
+  .cfg-lang select { grid-column: 1; }
+}
+
 /* the AI selector: up to 4 options in one row, more over two rows (app.js sets --cols) */
 #mode-seg { grid-auto-flow: row; grid-auto-columns: unset; grid-template-columns: repeat(var(--cols, 4), 1fr); }
 #mode-seg button + button { border-left: 0; }
