@@ -92,7 +92,7 @@ _APP_NAMES = {
     "winword.exe": "libreoffice-writer", "excel.exe": "libreoffice-calc",
     "powerpnt.exe": "libreoffice-impress", "spotify.exe": "spotify",
     "ms-teams.exe": "teams", "zoom.exe": "zoom", "slack.exe": "slack", "vlc.exe": "vlc",
-    "mspaint.exe": "gimp",
+    "mspaint.exe": "gimp", "snippingtool.exe": "gnome-screenshot",
 }
 # Windows settings URIs: not .exe names, so map_app's .exe branch never sees them.
 _WIN_TOKENS = {"ms-settings:": "gnome-control-center"}
