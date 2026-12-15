@@ -167,6 +167,10 @@ stt_compute_type = "int8"   # "float16" with cuda
 #     it with `uv sync --extra piper` (repeat the --extra on every later uv sync). Voices (downloaded into
 #     models/ on first use): en_GB-alan-medium, en_GB-northern_english_male-medium, en_US-ryan-high.
 #     Without it installed, "piper" falls back to Kokoro's bm_george.
+#   engine "phonon": Gradium's Phonon (Apache-2.0), being tried as an alternative to Kokoro; ~4x faster
+#     than real time on the CPU. Install it with `uv sync --extra phonon`. Voices are names from its
+#     catalog; British men: Edwin, Hugh, Alfie, Spencer, Toby, Teddy (a Kokoro name gets Edwin). The model
+#     and voices download from Hugging Face on first use. Without it installed, it falls back to Kokoro.
 tts_engine = "kokoro"
 tts_voice = "bm_george"
 tts_speed = 1.15            # 1.0 = normal; higher = faster

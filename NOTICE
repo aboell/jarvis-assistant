@@ -11,5 +11,8 @@ Third-party parts:
 - openWakeWord's code is Apache-2.0, but its pre-trained wake-word models,
   downloaded on first run, are CC BY-NC-SA 4.0: not for commercial use.
 - The Kokoro voice model, downloaded on first run, is Apache-2.0.
+- Phonon (the optional "phonon" extra): the gradium/phonon-31m-en model is
+  Apache-2.0 and its ptts runtime is MIT OR Apache-2.0; both download only if
+  you ask for it (uv sync --extra phonon).
 Other Python packages Jarvis uses are installed from PyPI under their own
 licenses.

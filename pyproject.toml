@@ -64,6 +64,10 @@ jarvis = "jarvis:main"
 piper = [
     "piper-tts>=1.8.0",
 ]
+# Phonon (Gradium, Apache-2.0), being tried alongside Kokoro: uv sync --extra phonon
+phonon = [
+    "ptts>=0.8.5",
+]
 
 [build-system]
 requires = ["uv_build>=0.13.9,<0.14.0"]

@@ -7,7 +7,7 @@ you own**:
 |---|---|---|
 | Brain (language model, tool calling) | Any OpenAI-compatible local server: **LM Studio** or **Ollama** on this computer, a model server elsewhere on your network, or one reached over SSH. Optionally **Claude** through your own Claude subscription | Your GPU / CPU |
 | Speech-to-text | **faster-whisper** | CPU |
-| Text-to-speech | **Kokoro** (or **Piper**, an optional extra) | CPU |
+| Text-to-speech | **Kokoro** (or **Phonon** or **Piper**, optional extras) | CPU |
 | Wake word ("hey jarvis") | **openWakeWord** | CPU |
 | Memory search (embeddings) | an embedding model on the same local server | GPU / CPU |
 
@@ -884,8 +884,11 @@ The main sections:
 - `[voice]` microphone/speaker (partial device name), Whisper size, the voice (`tts_engine`, `tts_voice`),
   wake-word sensitivity. Kokoro is the voice out of the box. **Piper** (faster, less natural) is an optional
   extra because it's GPL-licensed: install it with `uv sync --extra piper` (keep `--extra piper` on later
-  `uv sync` runs, or it's removed), then set `tts_engine = "piper"`. Asked for without being installed, it
-  falls back to Kokoro's `bm_george`.
+  `uv sync` runs, or it's removed), then set `tts_engine = "piper"`. **Phonon** (Gradium's Phonon 31M,
+  Apache-2.0, being tried as an alternative to Kokoro) is another optional extra: `uv sync --extra phonon`,
+  then `tts_engine = "phonon"` and a catalog voice such as `tts_voice = "Edwin"` (British men: Edwin, Hugh,
+  Alfie, Spencer, Toby, Teddy). Either one asked for without being installed falls back to Kokoro's
+  `bm_george`. `scripts\voice_samples.py` renders the same lines with each installed engine and times them.
 - `[llm]` model name, `reasoning_effort` (`"none"` = fast; try `"low"` if it
   makes poor choices)
 

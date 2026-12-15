@@ -1051,6 +1051,9 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+phonon = [
+    { name = "ptts" },
+]
 piper = [
     { name = "piper-tts" },
 ]
@@ -1084,6 +1087,7 @@ requires-dist = [
     { name = "pillow", specifier = ">=13.0.0" },
     { name = "piper-tts", marker = "extra == 'piper'", specifier = ">=1.8.0" },
     { name = "psutil", specifier = ">=7.2.2" },
+    { name = "ptts", marker = "extra == 'phonon'", specifier = ">=0.8.5" },
     { name = "pycaw", marker = "sys_platform == 'win32'", specifier = ">=20260927" },
     { name = "pychromecast", specifier = ">=14.1" },
     { name = "pylutron-caseta", specifier = ">=0.30" },
@@ -1107,7 +1111,7 @@ requires-dist = [
     { name = "winrt-windows-media-control", marker = "sys_platform == 'win32'", specifier = ">=2.3" },
     { name = "ytmusicapi", specifier = ">=1.10" },
 ]
-provides-extras = ["piper"]
+provides-extras = ["piper", "phonon"]
 
 [package.metadata.requires-dev]
 dev = [{ name = "pytest", specifier = ">=9.2.0" }]
@@ -1796,6 +1800,21 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/80/c4/f5af4c1ca8c1eeb2e92ccca14ce8effdeec651d5ab6053c589b074eda6e1/psutil-7.2.2-cp36-abi3-macosx_11_0_arm64.whl", hash = "sha256:1a7b04c10f32cc88ab39cbf606e117fd74721c831c98a27dc04578deb0c16979", size = 129859, upload-time = "2026-01-28T18:15:23.795Z" },
     { url = "https://files.pythonhosted.org/packages/b4/90/e2159492b5426be0c1fef7acba807a03511f97c5f86b3caeda6ad92351a7/psutil-7.2.2-cp37-abi3-win_amd64.whl", hash = "sha256:eb7e81434c8d223ec4a219b5fc1c47d0417b12be7ea866e24fb5ad6e84b3d988", size = 137737, upload-time = "2026-01-28T18:15:33.849Z" },
     { url = "https://files.pythonhosted.org/packages/8c/c7/7bb2e321574b10df20cbde462a94e2b71d05f9bbda251ef27d104668306a/psutil-7.2.2-cp37-abi3-win_arm64.whl", hash = "sha256:8c233660f575a5a89e6d4cb65d9f938126312bca76d8fe087b947b3a1aaac9ee", size = 134617, upload-time = "2026-01-28T18:15:36.514Z" },
+]
+
+[[package]]
+name = "ptts"
+version = "0.8.5"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/20/b3/b0d135eb40e477d23bccafda9d10bfa577cc57f1b399835da9c521ba497a/ptts-0.8.5.tar.gz", hash = "sha256:be9d691ef4495c0a4bbf1deb09eddf1d540d70f35c5a1af01b9956e6846bdb5f", size = 475175, upload-time = "2026-12-11T13:14:53.151Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c6/69/f7d8e53ffaca39c60c993bf6ed64c325be6c0356dcdee7762de9e5445b0b/ptts-0.8.5-cp39-abi3-macosx_10_12_x86_64.whl", hash = "sha256:3180b7a5320073031cd8c3d875a1b6714f7cd7a265e023366a5257347e735da1", size = 8381200, upload-time = "2026-12-11T13:14:39.479Z" },
+    { url = "https://files.pythonhosted.org/packages/52/8a/c54beb3aeab86d19ccada9b8085ca2bc53b6ece68135adf9f37f15f0f965/ptts-0.8.5-cp39-abi3-macosx_11_0_arm64.whl", hash = "sha256:8f3a5ba951e956a7f6cc89c4eab610fabf0dc1e8652f280ed720495438dbada0", size = 8121565, upload-time = "2026-12-11T13:14:41.414Z" },
+    { url = "https://files.pythonhosted.org/packages/ba/67/6f4818edf2b23b34503827733157c0cbfe28ba9572db67d275ab9b125b58/ptts-0.8.5-cp39-abi3-win_amd64.whl", hash = "sha256:8290b43f06a52305aafc10f94e53882e207c07181f0d317d9176eab0d069e785", size = 8428960, upload-time = "2026-12-11T13:14:49.524Z" },
+    { url = "https://files.pythonhosted.org/packages/02/82/960466b09cb84467ef83c6ff2384a3689137d21e0f4e694535dcde1179b7/ptts-0.8.5-cp39-abi3-win_arm64.whl", hash = "sha256:105d9e85324b9c036223896ee2ccc3b4c268dd36fbe140c5a9544d73cc143acb", size = 7901179, upload-time = "2026-12-11T13:14:52.052Z" },
 ]
 
 [[package]]

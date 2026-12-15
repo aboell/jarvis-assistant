@@ -1,4 +1,5 @@
-"""Text-to-speech, fully local: Kokoro (natural, the default) or Piper (fast; an optional GPL extra).
+"""Text-to-speech, fully local: Kokoro (natural, the default), Phonon (an optional extra being tried) or
+Piper (fast; an optional GPL extra).
 
 Speech is synthesized sentence by sentence in a background thread while the
 previous sentence plays, so long replies start quickly and flow without gaps.
@@ -127,7 +128,8 @@ def split_sentences(text: str) -> list[str]:
     return [p.strip() for p in parts if p.strip()]
 
 
-KOKORO_FALLBACK = "bm_george"   # used when the config asks for Piper but it isn't installed
+KOKORO_FALLBACK = "bm_george"   # used when the config asks for an engine that isn't installed
+PHONON_DEFAULT = "Edwin"        # a British male voice from Phonon's catalog
 
 
 def piper_installed() -> bool:
@@ -135,6 +137,64 @@ def piper_installed() -> bool:
     import importlib.util
 
     return importlib.util.find_spec("piper") is not None
+
+
+def phonon_installed() -> bool:
+    """Phonon is an optional extra (Apache-2.0, being tried alongside Kokoro): uv sync --extra phonon."""
+    import importlib.util
+
+    return importlib.util.find_spec("ptts") is not None
+
+
+class _PhononEngine:
+    """Gradium's Phonon (31M, Apache-2.0) through the ptts runtime, on the CPU. The model and the voice
+    catalog download from Hugging Face the first time. Voices are catalog names (British men: Alfie, Edwin,
+    Hugh, Spencer, Teddy, Toby). It has no speed setting, so speed is applied by resampling the pace."""
+
+    def __init__(self, voice: str, speed: float):
+        import ptts
+
+        self.t = ptts.TTS(lang="en", quant="q8")
+        self.voice = voice if voice and not voice[:3].endswith("_") else PHONON_DEFAULT
+        self.speed = speed
+        self.sample_rate = self.t.sample_rate
+
+    def synth(self, text: str) -> np.ndarray:
+        audio = np.asarray(self.t.synth(text, voice=self.voice), np.float32)
+        if self.speed and abs(self.speed - 1.0) > 0.01 and len(audio):
+            audio = _pace(audio, self.speed)
+        return (np.clip(audio, -1, 1) * 32767).astype(np.int16)
+
+
+def _pace(audio: np.ndarray, speed: float) -> np.ndarray:
+    """Faster or slower speech for an engine without a speed setting: a time-stretch by overlap-add
+    (WSOLA-lite), which keeps the pitch."""
+    win, hop_out = 960, 480                                    # 40 ms windows at 24 kHz, 50% overlap
+    hop_in = int(round(hop_out * speed))
+    if len(audio) < win * 2:
+        return audio
+    w = np.hanning(win).astype(np.float32)
+    n = (len(audio) - win) // hop_in + 1
+    out = np.zeros(n * hop_out + win, np.float32)
+    norm = np.zeros_like(out)
+    prev = audio[:win]
+    for i in range(n):
+        a = i * hop_in
+        # line the next frame up with the tail of the last one so the joins don't warble
+        lo, hi = max(0, a - 120), min(len(audio) - win, a + 120)
+        if i and hi > lo:
+            ref = prev[hop_out:hop_out + 240]
+            seg = audio[lo:hi + 240]
+            corr = np.correlate(seg, ref, mode="valid")
+            a = lo + int(np.argmax(corr)) if len(corr) else a
+        frame = audio[a:a + win]
+        if len(frame) < win:
+            break
+        out[i * hop_out:i * hop_out + win] += frame * w
+        norm[i * hop_out:i * hop_out + win] += w
+        prev = frame
+    norm[norm < 1e-3] = 1.0
+    return (out / norm)[:int(len(audio) / speed)]
 
 
 class _PiperEngine:
@@ -178,13 +238,19 @@ class Speaker:
                  speed: float = 1.0, engine: str = "kokoro", comma_pause: float = 0.5):
         self.comma_pause = comma_pause   # pauses inside a sentence, as a fraction of the voice's own
         engine = engine.lower()
-        if engine != "kokoro" and not piper_installed():
-            # Piper is the optional (GPL) extra; a config asking for it without it installed gets Kokoro
+        # Piper and Phonon are optional extras; a config asking for one that isn't installed gets Kokoro
+        if engine == "phonon" and not phonon_installed():
+            log.warning("the Phonon voice isn't installed (uv sync --extra phonon); using Kokoro's %s instead",
+                        KOKORO_FALLBACK)
+            engine, voice = "kokoro", KOKORO_FALLBACK
+        elif engine not in ("kokoro", "phonon") and not piper_installed():
             log.warning("the Piper voice isn't installed (uv sync --extra piper); using Kokoro's %s instead",
                         KOKORO_FALLBACK)
             engine, voice = "kokoro", KOKORO_FALLBACK
         if engine == "kokoro":
             self.engine = _KokoroEngine(voice, speed)
+        elif engine == "phonon":
+            self.engine = _PhononEngine(voice, speed)
         else:
             self.engine = _PiperEngine(voice, speed)
         self.output_device = output_device
@@ -224,6 +290,11 @@ class Speaker:
             if voice:
                 e.voice = voice
                 e.lang = "en-gb" if voice[:1] == "b" else "en-us"
+        elif isinstance(e, _PhononEngine):
+            if speed:
+                e.speed = speed
+            if voice and not voice[:3].endswith("_"):     # a Kokoro name like bm_george isn't a Phonon voice
+                e.voice = voice
         elif speed:
             from piper import SynthesisConfig
 
