@@ -24,6 +24,45 @@ Auto** in the car and from a **Wear OS** watch, and the sideloaded **Jarvis Help
 messages in. See [Phone, car and watch apps](#phone-car-and-watch-apps-jarvis-auto). They're in testing:
 email **jarvis@andy.b-4.cc** to join.
 
+## System requirements
+
+Speech recognition (Whisper), the voice (Kokoro or Phonon) and the wake word always run on this computer's
+CPU. What differs is where the AI model runs. Jarvis itself uses about 2 GB of RAM.
+
+### AI on the same machine (Ollama or LM Studio)
+
+The model needs a context length of 16k (Jarvis's instructions and tools alone are about 4,500 tokens) and
+must support tool calling.
+
+| | Minimum | Recommended |
+|---|---|---|
+| **Graphics card memory** | 8 GB (RTX 3060 / 4060 class). Runs a 4B–8B model at Q4 with 16k context: the default `gemma-4-e4b-it`, or `qwen3:8b` | 12–16 GB (RTX 4070 Ti Super / 4080), or 24 GB (3090 / 4090) for 12–14B models with plenty of headroom |
+| **CPU** | Modern 6-core | 8 or more cores (Whisper and the voice run here, so a faster CPU answers sooner) |
+| **RAM** | 16 GB | 32 GB |
+| **Mac** | Apple Silicon, 16 GB, macOS 14 or later | M-series Pro/Max with 32 GB or more (the model shares the Mac's memory) |
+| **Disk** | SSD, about 15 GB free | SSD, 30 GB or more (to try several models) |
+
+Without a graphics card the model runs on the CPU and replies take many seconds, which is too slow for
+voice.
+
+### Subscription AI (Claude or ChatGPT)
+
+| | Minimum | Recommended |
+|---|---|---|
+| **Graphics card** | None | None |
+| **CPU** | Modern 4-core | 6–8 cores. Whisper `base.en` takes about 0.5 s per sentence on a fast desktop CPU and noticeably longer on a slow laptop CPU |
+| **RAM** | 8 GB | 16 GB |
+| **Mac** | Any Apple Silicon Mac, macOS 14 or later | |
+| **Disk** | SSD, about 5 GB free | |
+| **Internet** | A steady connection | |
+| **Account** | Claude Pro or Max (signed in to the Claude Code CLI), or ChatGPT Plus, Pro or Business (signed in to the Codex CLI) | |
+
+Memory search still uses a small embedding model on a local server (e.g. `nomic-embed-text` in Ollama,
+about 300 MB), which runs fine on the CPU. Each question counts against your plan's usage limits (see
+**Optional Claude tier** and **Optional ChatGPT tier** below).
+
+In both cases a decent microphone matters more than any spec above for how well Jarvis hears you.
+
 ## Install
 
 1. Install [uv](https://docs.astral.sh/uv/) and a local model server: [LM Studio](https://lmstudio.ai) (start
