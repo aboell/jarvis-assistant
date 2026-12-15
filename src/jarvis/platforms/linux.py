@@ -336,10 +336,10 @@ def gpu_status() -> dict | None:
     """Utilization, memory and temperature of the first NVIDIA GPU, if nvidia-smi is installed."""
     if not shutil.which("nvidia-smi"):
         return None
-    r = _run(["nvidia-smi", "--query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu",
+    r = _run(["nvidia-smi", "--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu",
               "--format=csv,noheader,nounits"])
     if r.returncode != 0 or not r.stdout.strip():
         return None
-    util, used, total, temp = (float(x) for x in r.stdout.splitlines()[0].split(","))
-    return {"utilization": int(util), "memory_used_mb": int(used),
-            "memory_total_mb": int(total), "temperature_c": int(round(temp))}
+    name, util, used, total, temp = (x.strip() for x in r.stdout.splitlines()[0].split(","))
+    return {"name": name, "utilization_percent": int(float(util)), "vram_used_mb": int(float(used)),
+            "vram_total_mb": int(float(total)), "temperature_c": int(round(float(temp)))}
