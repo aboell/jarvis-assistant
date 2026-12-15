@@ -29,6 +29,26 @@ VOICES = {n.split("_", 1)[1]: n for n in (
     "af_heart", "af_bella", "af_nicole", "af_sarah", "af_sky", "af_nova", "af_river", "af_jessica",
     "af_kore", "af_aoede", "af_alloy")}
 
+# Phonon's English catalog voices (used when tts_engine = "phonon"), by lower-case name.
+PHONON_BRITISH = ("Alfie", "Edwin", "Hugh", "Spencer", "Teddy", "Toby",
+                  "Bryony", "Elodie-Rose", "Freya", "Imogen", "Lottie", "Maeve", "Pippa")
+PHONON_VOICES = {n.lower(): n for n in PHONON_BRITISH + (
+    "Easton", "Micah", "Miles", "Preston", "Russell", "Trevor",
+    "Delia", "Everly", "Hadley", "Harper", "Juniper", "Zoey")}
+
+
+def _engine(cfg) -> str:
+    return str(getattr(getattr(cfg, "voice", None), "tts_engine", "kokoro") or "kokoro").lower()
+
+
+def _voice_fits(engine: str, voice: str) -> bool:
+    """A Kokoro voice for Kokoro, a Phonon voice for Phonon (Piper takes its own model names)."""
+    if engine == "phonon":
+        return str(voice).lower() in PHONON_VOICES
+    if engine == "kokoro":
+        return voice in VOICES.values()
+    return True
+
 
 @dataclass
 class Setting:
@@ -55,8 +75,9 @@ SETTINGS: dict[str, Setting] = {
                            "Length of pauses at commas inside a sentence: 1.0 = the voice's natural pause, "
                            "0.5 = half, 0.25 = very short.", 0.1, 1.0),
     "voice": Setting("voice", "tts_voice", str,
-                     "The assistant's voice: " + ", ".join(sorted(VOICES)) + " (British: daniel, george, lewis, fable, "
-                     "emma, isabella, alice, lily)."),
+                     "The assistant's voice. Kokoro engine: " + ", ".join(sorted(VOICES)) + " (British: daniel, "
+                     "george, lewis, fable, emma, isabella, alice, lily). Phonon engine: " + ", ".join(sorted(
+                         PHONON_VOICES.values())) + " (British: " + ", ".join(PHONON_BRITISH) + ")."),
     "follow_up_seconds": Setting("voice", "follow_up_seconds", float,
                                  "How long the assistant keeps listening for a follow-up after answering.", 0, 20),
     "end_of_speech_pause": Setting("voice", "silence_seconds", float,
@@ -81,17 +102,26 @@ def apply_overrides(cfg) -> None:
     for key, value in _load().items():
         s = SETTINGS.get(key)
         if s is not None:
+            if key == "voice" and not _voice_fits(_engine(cfg), value):
+                # saved for another engine (e.g. a Kokoro voice after switching to Phonon): config.toml wins
+                log.info("saved voice %r isn't a %s voice; using config.toml's", value, _engine(cfg))
+                continue
             try:
                 setattr(getattr(cfg, s.section), s.field, s.kind(value))
             except (TypeError, ValueError, AttributeError):
                 log.warning("ignoring saved setting %s=%r", key, value)
 
 
-def _coerce(key: str, s: Setting, value: Any) -> Any:
+def _coerce(key: str, s: Setting, value: Any, engine: str = "kokoro") -> Any:
     if s.kind is str:
         v = str(value).strip()
         if key == "voice":
             name = re.sub(r"(?i)['’]s\b|\bvoice\b", "", v).strip().lower()
+            if engine == "phonon":
+                if name in PHONON_VOICES:
+                    return PHONON_VOICES[name]
+                raise ValueError("unknown voice; choose from " + ", ".join(sorted(PHONON_VOICES.values()))
+                                 + " (British: " + ", ".join(PHONON_BRITISH) + ")")
             if name in VOICES:
                 return VOICES[name]
             if name in VOICES.values():
@@ -116,7 +146,7 @@ def change(cfg, key: str, value: Any) -> str:
     if s is None:
         return f"I can't change '{key}'. Changeable settings: {', '.join(SETTINGS)}."
     try:
-        v = _coerce(key, s, value)
+        v = _coerce(key, s, value, _engine(cfg))
     except ValueError as e:
         return f"Not changed: {e}."
     section = getattr(cfg, s.section)
