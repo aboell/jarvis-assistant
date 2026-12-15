@@ -20,7 +20,7 @@ def _gb(n) -> float | None:
 
 
 def _get(url: str, timeout: float = 4.0, headers: dict | None = None):
-    r = httpx.get(url, timeout=timeout, headers=headers or {})
+    r = httpx.get(url, timeout=timeout, **({"headers": headers} if headers else {}))
     return r.json() if r.status_code == 200 else None
 
 

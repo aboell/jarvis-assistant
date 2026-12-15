@@ -63,7 +63,8 @@ class _DeadClient:
 
 
 def _agent():
-    cfg = load_config()
+    from jarvis import config as _config
+    cfg = _config.load_config(_config.EXAMPLE_CONFIG)  # hermetic: a developer's config.toml must not leak into tests
     cfg.llm.ollama_context = 0
     a = Agent(cfg, ToolRegistry())
     a.claude = _FakeClaude()
