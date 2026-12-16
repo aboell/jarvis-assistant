@@ -1,5 +1,7 @@
 """File previews for the HUD's FILESYSTEM view: images, the start of text files,
-and a few seconds of video.
+a few seconds of video, PDFs (the browser's own viewer), Word documents (DOCX, as
+HTML) and spreadsheets (XLSX, the first rows of each sheet); and opening a file in
+its usual program.
 
 Only files inside the allowed folders ([filesystem] allowed) are read, only on
 the local HUD (token-protected, 127.0.0.1), never through the remote API.
@@ -30,6 +32,11 @@ TEXT = {".txt", ".md", ".log", ".csv", ".tsv", ".json", ".xml", ".yaml", ".yml",
         ".conf", ".py", ".js", ".ts", ".tsx", ".jsx", ".css", ".html", ".htm", ".sql", ".ps1", ".bat", ".cmd",
         ".sh", ".c", ".h", ".cpp", ".cs", ".java", ".go", ".rs", ".rb", ".php", ".srt", ".vtt", ".nfo",
         ".env.example", ".gitignore", ".rtf", ".tex", ".lua", ".r", ".swift", ".kt", ".vb", ".reg", ".properties"}
+PDF = {".pdf"}
+DOCX = {".docx", ".docm"}
+SHEET = {".xlsx", ".xlsm"}
+DOC_LIMIT = 50 * 1024 * 1024  # bigger documents/spreadsheets aren't converted
+SHEET_ROWS, SHEET_COLS, SHEETS = 200, 40, 30
 TEXT_LIMIT = 100_000          # characters shown
 CLIP_SECONDS = 5
 CACHE_FILES = 60              # clips/images kept in the cache
@@ -61,6 +68,12 @@ def kind_of(path: str) -> str:
         return "image" if FFMPEG else "none"
     if ext in VIDEO:
         return "video" if FFMPEG else "none"
+    if ext in PDF:
+        return "pdf"
+    if ext in DOCX:
+        return "docx"
+    if ext in SHEET:
+        return "sheet"
     if ext in TEXT:
         return "text"
     return "sniff"                      # unknown extension: text if it looks like text
@@ -188,3 +201,102 @@ def video_clip(path: str) -> Path:
             os.replace(tmp, out)
             _trim_cache()
     return out
+
+
+# ---------------------------------------------------------------- documents
+def pdf_file(path: str) -> Path:
+    p = _check(path)
+    if os.path.splitext(p)[1].lower() not in PDF:
+        raise PreviewError("not a PDF")
+    return Path(p)
+
+
+def _doc_check(path: str, exts: set[str]) -> str:
+    p = _check(path)
+    if os.path.splitext(p)[1].lower() not in exts:
+        raise PreviewError("not a supported document")
+    if os.path.getsize(p) > DOC_LIMIT:
+        raise PreviewError("it's over 50 MB, too big to preview. Double-click to open it")
+    return p
+
+
+def docx_html(path: str) -> dict:
+    """A Word document as HTML (headings, lists, tables, pictures). The HUD shows it in a sandboxed frame."""
+    p = _doc_check(path, DOCX)
+    try:
+        import mammoth
+    except ImportError as e:
+        raise PreviewError("DOCX previews need the mammoth package (uv sync)") from e
+    try:
+        with open(p, "rb") as f:
+            r = mammoth.convert_to_html(f)
+    except Exception as e:  # noqa: BLE001 - damaged or not really a DOCX
+        raise PreviewError(f"couldn't read the document ({type(e).__name__})") from e
+    return {"html": r.value}
+
+
+def _cell(v) -> str:
+    if v is None:
+        return ""
+    if isinstance(v, bool):
+        return "TRUE" if v else "FALSE"
+    if isinstance(v, float):
+        return f"{v:.10g}"
+    if hasattr(v, "isoformat"):
+        t = v.isoformat(sep=" ") if hasattr(v, "hour") and hasattr(v, "date") else v.isoformat()
+        return t[:-9] if t.endswith(" 00:00:00") else t
+    return str(v)
+
+
+def sheet_data(path: str) -> dict:
+    """The first rows and columns of each sheet in a workbook (saved values, not formulas)."""
+    p = _doc_check(path, SHEET)
+    try:
+        import openpyxl
+    except ImportError as e:
+        raise PreviewError("XLSX previews need the openpyxl package (uv sync)") from e
+    try:
+        wb = openpyxl.load_workbook(p, read_only=True, data_only=True)
+    except Exception as e:  # noqa: BLE001 - damaged, encrypted or not really an XLSX
+        raise PreviewError(f"couldn't read the workbook ({type(e).__name__})") from e
+    try:
+        sheets = []
+        for ws in wb.worksheets[:SHEETS]:
+            rows, more_rows, more_cols = [], False, False
+            for i, row in enumerate(ws.iter_rows(values_only=True)):
+                if i >= SHEET_ROWS:
+                    more_rows = True
+                    break
+                vals = [_cell(v) for v in row]
+                if len(vals) > SHEET_COLS:
+                    more_cols, vals = True, vals[:SHEET_COLS]
+                rows.append(vals)
+            while rows and not any(rows[-1]):          # trailing blank rows
+                rows.pop()
+            width = max((max((j + 1 for j, v in enumerate(r) if v), default=0) for r in rows), default=0)
+            rows = [r[:width] + [""] * (width - len(r[:width])) for r in rows]
+            sheets.append({"name": ws.title, "rows": rows, "more_rows": more_rows, "more_cols": more_cols,
+                           "total_rows": ws.max_row or len(rows)})
+        return {"sheets": sheets, "more_sheets": len(wb.worksheets) > SHEETS}
+    finally:
+        wb.close()
+
+
+# ---------------------------------------------------------------- open
+def open_default(path: str) -> dict:
+    """Open a file in the usual program for its type. Programs and scripts are never run: they're shown
+    selected in the file manager instead."""
+    from .. import platforms as osx
+    from ..platforms.common import RUNNABLE
+
+    p = _check(path)
+    name = os.path.basename(p)
+    if os.path.splitext(p)[1].lower() in RUNNABLE:
+        osx.reveal(p)
+        return {"ok": True, "shown": True,
+                "message": f"{name} is a program or script, so it's shown in {osx.FILE_MANAGER} instead."}
+    try:
+        osx.open_path(p)  # a document in an allowed folder, not a program
+    except (OSError, osx.Unsupported) as e:
+        return {"ok": False, "message": f"Couldn't open {name}: {getattr(e, 'strerror', None) or e}"}
+    return {"ok": True, "message": f"Opened {name}."}

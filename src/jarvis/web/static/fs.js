@@ -178,14 +178,35 @@
 
   // ------------------------------------------------------------------ file preview
   const isFile = (x) => x && x.file && !x.other;
+  // double-click / OPEN: the file in its usual program on this PC (a linked PC's file is copied over first;
+  // programs and scripts are only shown in File Explorer, never run)
+  async function openFile(x) {
+    if (!x || !x.path || x.dir || x.other) return;
+    const L = J.linkState, linked = !!(L && L.linked && L.fs === "link");
+    const btn = () => document.getElementById("pv-open");
+    const label = linked ? "OPEN HERE" : "OPEN";
+    const set = (t, title, busy) => { const b = btn(); if (b) { b.textContent = t; b.disabled = !!busy; if (title) b.title = title; } };
+    set(linked ? "COPYING…" : "OPENING…", "", true);
+    let r;
+    try { r = await J.api(linked ? "/api/link/open" : "/api/fs/open", { path: x.path }); }
+    catch (e) { r = { ok: false, message: e.message }; }
+    set(r.ok ? (r.shown ? "SHOWN IN EXPLORER" : linked ? "OPENED HERE" : "OPENED") : "COULDN'T", r.message);
+    if (!r.ok && J.toast) J.toast("FILESYSTEM", r.message || "Couldn't open it.");
+    setTimeout(() => set(label, "", false), 4000);
+  }
+  J.fsOpen = openFile;
   let pvReq = 0;
   function closePreview() {
     pvReq++;
     const pv = $("fs-preview");
     pv.hidden = true;
+    pvPath = null;
     $("pv-body").innerHTML = "";               // stops a playing clip
   }
+  let pvPath = null;
   async function preview(x) {
+    if (x.path === pvPath && !$("fs-preview").hidden) return;     // already showing it (e.g. a double-click's 2nd click)
+    pvPath = x.path;
     const my = ++pvReq, pv = $("fs-preview"), body = $("pv-body");
     pv.hidden = false;
     $("pv-name").textContent = x.name;
@@ -202,14 +223,12 @@
     const when = new Date(info.mtime * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
     $("pv-meta").textContent = `${fmt(info.size)} · modified ${when}`;
     const L = J.linkState;
-    if (L && L.linked && L.fs === "link" && info.kind !== "dir") {    // a linked PC's file: open it on this one
+    if (info.kind !== "dir") {             // open it in its usual program (a linked PC's file: copied to this one)
+      const linked = !!(L && L.linked && L.fs === "link");
       const b = document.createElement("button");
-      Object.assign(b, { className: "btn pv-open", textContent: "OPEN HERE", title: `Copy it from ${L.name} and open it on this PC` });
-      b.onclick = async () => {
-        b.disabled = true; b.textContent = "COPYING…";
-        try { const r = await J.api("/api/link/open", { path: x.path }); b.textContent = r.ok ? "OPENED HERE" : "COULDN'T"; b.title = r.message; }
-        catch (e) { b.textContent = "COULDN'T"; b.title = e.message; }
-      };
+      Object.assign(b, { className: "btn pv-open", id: "pv-open", type: "button", textContent: linked ? "OPEN HERE" : "OPEN",
+        title: linked ? `Copy it from ${L.name} and open it on this PC` : "Open it in its usual program (or double-click the file)" });
+      b.onclick = () => openFile({ ...x, file: true });
       $("pv-meta").appendChild(b);
     }
     const fail = (what) => { if (my === pvReq) body.innerHTML = `<div class="pv-wait">Couldn't load the ${what}.</div>`; };
@@ -227,6 +246,22 @@
       v.oncanplay = () => { if (my === pvReq && !v.isConnected) { body.innerHTML = ""; body.appendChild(v); v.play().catch(() => {}); } };
       v.onerror = () => fail("video clip");
       v.src = `/api/fs/clip?${q}`;
+    } else if (info.kind === "pdf") {
+      const f = document.createElement("iframe");
+      f.className = "pv-doc"; f.title = info.name;
+      f.src = `/api/fs/pdf?${q}#view=FitH`;            // the browser's own PDF viewer
+      body.innerHTML = ""; body.appendChild(f);
+    } else if (info.kind === "docx" || info.kind === "sheet") {
+      body.innerHTML = `<div class="pv-wait"><div class="spinner"></div>READING THE ${info.kind === "docx" ? "DOCUMENT" : "SPREADSHEET"}</div>`;
+      let d;
+      try {
+        const r = await fetch(`/api/fs/${info.kind === "docx" ? "doc" : "sheet"}?${q}`, { headers: { "X-Jarvis-Token": J.token } });
+        if (!r.ok) throw new Error(await r.text());
+        d = await r.json();
+      } catch (e) { if (my === pvReq) body.innerHTML = `<div class="pv-wait">${esc(e.message)}</div>`; return; }
+      if (my !== pvReq) return;
+      body.innerHTML = "";
+      body.appendChild(info.kind === "docx" ? docFrame(d.html, info.name) : sheetView(d));
     } else if (info.kind === "text") {
       const pre = document.createElement("pre");
       pre.className = "pv-text";
@@ -237,6 +272,71 @@
     }
   }
   $("pv-close").addEventListener("click", closePreview);
+  $("pv-name").addEventListener("dblclick", () => { const b = document.getElementById("pv-open"); if (b && !b.disabled) b.click(); });
+
+  // a Word document, converted to HTML on the PC, shown as a page in a sandboxed frame (no scripts, no network)
+  function docFrame(html, name) {
+    const f = document.createElement("iframe");
+    f.className = "pv-doc"; f.title = name;
+    f.setAttribute("sandbox", "");
+    f.setAttribute("translate", "no");
+    f.srcdoc = `<!doctype html><html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
+<style>
+html { background: #3a3f44; }
+body { box-sizing: border-box; max-width: 860px; min-height: calc(100vh - 40px); margin: 20px auto; padding: 48px 60px;
+  background: #fff; color: #1b1b1b; font: 15px/1.55 Calibri, "Segoe UI", Arial, sans-serif; box-shadow: 0 2px 14px rgba(0,0,0,.5); }
+h1, h2, h3, h4 { font-family: "Segoe UI", Calibri, Arial, sans-serif; color: #1f3864; line-height: 1.25; }
+table { border-collapse: collapse; margin: 10px 0; max-width: 100%; }
+td, th { border: 1px solid #bbb; padding: 4px 8px; vertical-align: top; }
+td p, th p { margin: 0; }
+img { max-width: 100%; height: auto; }
+a { color: #1155cc; pointer-events: none; }
+</style></head><body>${html || "<p><i>(This document is empty.)</i></p>"}</body></html>`;
+    return f;
+  }
+
+  // a workbook's sheets as tabs, each the first rows and columns of saved values
+  function sheetView(d) {
+    const wrap = document.createElement("div");
+    wrap.className = "pv-sheet";
+    const sheets = d.sheets || [];
+    if (!sheets.length) { wrap.innerHTML = `<div class="pv-wait">This workbook has no sheets.</div>`; return wrap; }
+    const tabs = document.createElement("div"), grid = document.createElement("div"), note = document.createElement("div");
+    tabs.className = "pv-tabs"; grid.className = "pv-grid"; note.className = "pv-note";
+    grid.setAttribute("translate", "no");
+    const colName = (n) => { let s = ""; for (n += 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s; return s; };
+    const numeric = /^-?[\d.,]+(e[+-]?\d+)?%?$/i;
+    function show(i) {
+      tabs.querySelectorAll("button").forEach((b, j) => b.classList.toggle("on", j === i));
+      const sh = sheets[i], rows = sh.rows || [];
+      if (!rows.length) { grid.innerHTML = `<div class="fl-empty">EMPTY SHEET</div>`; note.textContent = ""; return; }
+      const width = rows[0].length;
+      let h = "<table><thead><tr><th class=\"rn\"></th>";
+      for (let c = 0; c < width; c++) h += `<th>${colName(c)}</th>`;
+      h += "</tr></thead><tbody>";
+      rows.forEach((r, n) => {
+        h += `<tr><th class="rn">${n + 1}</th>` + r.map((v) => `<td${numeric.test(v) ? ' class="n"' : ""} title="${esc(v)}">${esc(v)}</td>`).join("") + "</tr>";
+      });
+      grid.innerHTML = h + "</tbody></table>";
+      grid.scrollTop = 0; grid.scrollLeft = 0;
+      const more = [];
+      if (sh.more_rows) more.push(`the first ${rows.length} of ${sh.total_rows} rows`);
+      if (sh.more_cols) more.push(`the first ${width} columns`);
+      note.textContent = more.length ? `Showing ${more.join(" and ")}. Double-click the file to open all of it.` : "";
+    }
+    sheets.forEach((sh, i) => {
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "btn"; b.textContent = sh.name; b.setAttribute("translate", "no");
+      b.onclick = () => show(i);
+      tabs.appendChild(b);
+    });
+    if (sheets.length < 2) tabs.hidden = true;
+    wrap.append(tabs, grid, note);
+    show(0);
+    if (d.more_sheets) note.textContent = (note.textContent + ` Only the first ${sheets.length} sheets are shown.`).trim();
+    return wrap;
+  }
 
   // ------------------------------------------------------------------ folder list ("N smaller items")
   // The map draws a folder's biggest items and groups the rest; this lists them by name, size and date.
@@ -292,11 +392,14 @@
       if (fl.sort === k) fl.desc = !fl.desc; else { fl.sort = k; fl.desc = k !== "name"; }
       renderList();
     }));
-    $("fl-body").querySelectorAll("tbody tr").forEach((tr) => tr.addEventListener("click", () => {
-      const i = rows[+tr.dataset.n];
-      if (i.dir) { closeList(); startScan(i.path); }              // a folder: map it
-      else preview({ name: i.name, path: i.path, size: i.size, file: true });
-    }));
+    $("fl-body").querySelectorAll("tbody tr").forEach((tr) => {
+      tr.addEventListener("click", () => {
+        const i = rows[+tr.dataset.n];
+        if (i.dir) { closeList(); startScan(i.path); }              // a folder: map it
+        else preview({ name: i.name, path: i.path, size: i.size, file: true });
+      });
+      tr.addEventListener("dblclick", () => { const i = rows[+tr.dataset.n]; if (!i.dir) openFile({ ...i, file: true }); });
+    });
   }
   $("fl-filter").addEventListener("input", renderList);
   $("fl-all").addEventListener("click", () => { fl.all = !fl.all; renderList(); });
@@ -359,6 +462,10 @@
       if (e.target.closest("[data-map]")) { closeFind(); setMark(i); startScan(folderOf(i.path)); return; }
       if (i.dir) { closeFind(); startScan(i.path); }                 // a folder: map it
       else preview({ name: i.name, path: i.path, size: i.size, file: true });
+    }));
+    body.querySelectorAll("tbody tr[data-n]").forEach((tr) => tr.addEventListener("dblclick", (e) => {
+      const i = fd.items[+tr.dataset.n];
+      if (!i.dir && !e.target.closest("[data-map]")) openFile({ ...i, file: true });
     }));
   }
   $("fs-find-q").addEventListener("input", () => {
@@ -439,6 +546,10 @@
       else if (k.data.other) openList(k);
       else { inspect(k); if (isFile(k.data)) preview(k.data); }
     }));
+    $("toplist").querySelectorAll(".row").forEach((r) => r.addEventListener("dblclick", () => {
+      const k = kids[+r.dataset.i];
+      if (!k.children && isFile(k.data)) openFile(k.data);
+    }));
   }
   function crumbs(node) {
     const chain = node.ancestors().reverse();
@@ -475,6 +586,7 @@
           onFocus: (n) => { focus = n; crumbs(n); list(n); inspect(n); },
           onOpenCollapsed: (n) => startScan(n.data.path),
           onFile: (n) => preview(n.data),
+          onOpenFile: (n) => openFile(n.data),
           onOther: (n) => openList(n),
           canUp: (n) => !!pathAbove(n.data.path),
           onUp: () => goUp(),
@@ -521,7 +633,8 @@
       .attr("d", (d) => arc(d.current))
       .style("cursor", (d) => (d.children || d.data.collapsed || d.data.other ? "pointer" : "default"))
       .on("mousemove", showTip).on("mouseleave", hideTip)
-      .on("click", (e, d) => { if (d.children) clicked(e, d); else if (d.data.collapsed) startScan(d.data.path); else if (d.data.other) openList(d); else if (isFile(d.data)) preview(d.data); });
+      .on("click", (e, d) => { if (d.children) clicked(e, d); else if (d.data.collapsed) startScan(d.data.path); else if (d.data.other) openList(d); else if (isFile(d.data)) preview(d.data); })
+      .on("dblclick", (e, d) => { if (!d.children && isFile(d.data)) openFile(d.data); });
     const label = g.append("g").attr("pointer-events", "none").attr("text-anchor", "middle")
       .style("user-select", "none").style("font-size", "10.5px").style("fill", "#e9fbff")
       .selectAll("text").data(root.descendants().slice(1)).join("text")
@@ -588,7 +701,7 @@
         .on("mousemove", (e, d) => showTip(e, real(d))).on("mouseleave", hideTip)
         .on("click", (e, d) => {
           e.stopPropagation();
-          if (isFile(d.data) && !d.children) { preview(d.data); return; }   // a file: preview it
+          if (isFile(d.data) && !d.children) { if (e.detail === 2) openFile(d.data); else preview(d.data); return; }   // a file: preview it (double-click: open it)
           if (d.data.other && !d.children) { openList(real(d)); return; }    // "N smaller items": list them
           let t = d; while (t.depth > 1) t = t.parent;      // zoom one level at a time
           const r = real(t);

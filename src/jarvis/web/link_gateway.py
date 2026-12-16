@@ -48,7 +48,7 @@ LINK_API = [
     ("GET", r"(agenda|weather|vips|hints)"),
     ("GET", r"home(/camera|/history)?"),
     ("POST", r"home/control"),
-    ("GET", r"fs/(roots|preview|image|clip|file|list|find)"),
+    ("GET", r"fs/(roots|preview|image|clip|pdf|doc|sheet|file|list|find)"),
     ("POST", r"fs/scan"),
     ("GET", r"fs/scan/[\w-]+"),
     ("GET", r"fm(/[\w-]+)?"),

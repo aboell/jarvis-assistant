@@ -17,5 +17,7 @@ Third-party parts:
 - Cohere Transcribe (the optional "cohere" extra): the
   CohereLabs/cohere-transcribe-2.0-nano model is Apache-2.0; it and PyTorch
   (BSD-3-Clause) download only if you ask for it (uv sync --extra cohere).
+- FILESYSTEM's document previews use mammoth (DOCX, BSD-2-Clause) and
+  openpyxl (XLSX, MIT), installed from PyPI.
 Other Python packages Jarvis uses are installed from PyPI under their own
 licenses.

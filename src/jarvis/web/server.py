@@ -159,6 +159,10 @@ class WebServer:
             web.get("/api/fs/find", self.fs_find),
             web.get("/api/fs/image", self.fs_image),
             web.get("/api/fs/clip", self.fs_clip),
+            web.get("/api/fs/pdf", self.fs_pdf),
+            web.get("/api/fs/doc", self.fs_doc),
+            web.get("/api/fs/sheet", self.fs_sheet),
+            web.post("/api/fs/open", self.fs_open),
             web.get("/api/config", self.config_get),
             web.post("/api/config", self.config_post),
             web.post("/api/restart", self.restart_post),
@@ -229,7 +233,7 @@ class WebServer:
         p = request.path
         if p == "/api/texts":                # the linked Jarvis's texts, when it shares them ([remote] link_texts)
             return "texts" in (getattr(lk, "info", None) or {}).get("views", [])
-        return (bool(self.LINKED.fullmatch(p)) or (p.startswith("/api/fs/") and lk.fs_source == "link")
+        return (bool(self.LINKED.fullmatch(p)) or (p.startswith("/api/fs/") and p != "/api/fs/open" and lk.fs_source == "link")
                 or (p == "/api/config" and request.method == "GET" and request.query.get("linked") == "1"))
 
     @web.middleware
@@ -1118,6 +1122,29 @@ class WebServer:
         f = await self._preview_call(preview.video_clip, request)
         return web.FileResponse(f, headers={"Cache-Control": "private, max-age=300",
                                             "Content-Type": "video/mp4"})
+
+    async def fs_pdf(self, request):
+        f = await self._preview_call(preview.pdf_file, request)
+        name = f.name.replace('"', "")
+        return web.FileResponse(f, headers={"Cache-Control": "private, max-age=300", "Content-Type": "application/pdf",
+                                            "Content-Disposition": f'inline; filename="{name}"'})
+
+    async def fs_doc(self, request):
+        return web.json_response(await self._preview_call(preview.docx_html, request))
+
+    async def fs_sheet(self, request):
+        return web.json_response(await self._preview_call(preview.sheet_data, request))
+
+    async def fs_open(self, request):
+        """Double-click / OPEN in FILESYSTEM: open the file in its usual program on this computer."""
+        if not self._origin_ok(request):
+            return web.json_response({"error": "forbidden"}, status=403)
+        data = await request.json()
+        try:
+            out = await asyncio.to_thread(preview.open_default, str(data.get("path", "")))
+        except (PermissionError, FileNotFoundError) as e:
+            out = {"ok": False, "message": str(e)}
+        return web.json_response(out)
 
     async def fs_job(self, request):
         info = self.scan_jobs.get(request.match_info["job"])

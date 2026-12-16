@@ -139,6 +139,11 @@
         const wasDrag = drag && drag.moved; drag = null; cv.style.cursor = "grab";
         if (!wasDrag) { this._pick(e); this._click(); }
       });
+      cv.addEventListener("dblclick", (e) => {                               // a file: open it in its usual program
+        this._pick(e);
+        const h = this.hover;
+        if (h && h.d !== 0 && h.n.data.file && !h.n.data.other && this.opts.onOpenFile) this.opts.onOpenFile(h.n);
+      });
       cv.addEventListener("pointerleave", () => { this.hover = null; if (this.opts.onLeave) this.opts.onLeave(); });
       cv.addEventListener("wheel", (e) => {
         e.preventDefault();

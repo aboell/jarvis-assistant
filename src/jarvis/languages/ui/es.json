@@ -970,7 +970,17 @@
   "● VOICE ON": "● VOZ ACTIVADA",
   "✕ CLOSE": "✕ CERRAR",
   "📷 This text has a picture (open it in Phone Link or on the phone).": "📷 Este mensaje tiene una imagen (ábrelo en Enlace Móvil o en el teléfono).",
-  "📷 picture": "📷 imagen"
+  "📷 picture": "📷 imagen",
+  "Couldn't open it.": "No se pudo abrir.",
+  "EMPTY SHEET": "HOJA VACÍA",
+  "OPEN": "ABRIR",
+  "OPENED": "ABIERTO",
+  "OPENING…": "ABRIENDO…",
+  "Open it in its usual program (or double-click the file)": "Ábrelo en su programa habitual (o haz doble clic en el archivo)",
+  "SHOWN IN EXPLORER": "MOSTRADO EN EL EXPLORADOR",
+  "SPREADSHEET": "HOJA DE CÁLCULO",
+  "This workbook has no sheets.": "Este libro no tiene hojas.",
+  "DOCUMENT": "DOCUMENTO"
  },
  "templates": {
   "\"{}\" is already here.": "\"{}\" ya está aquí.",
@@ -1125,6 +1135,11 @@
   "· {} folders": "· {} carpetas",
   "· {} free of {}": "· {} libres de {}",
   "· {} more not listed": "· {} más sin listar",
-  "✗ Couldn't start the sign-in ({}).": "✗ No se pudo iniciar el inicio de sesión ({})."
+  "✗ Couldn't start the sign-in ({}).": "✗ No se pudo iniciar el inicio de sesión ({}).",
+  "Only the first {} sheets are shown.": "Solo se muestran las primeras {} hojas.",
+  "READING THE {}": "LEYENDO: {}",
+  "Showing {}. Double-click the file to open all of it.": "Se muestran {}. Haz doble clic en el archivo para abrirlo completo.",
+  "the first {} columns": "las primeras {} columnas",
+  "the first {} of {} rows": "las primeras {} de {} filas"
  }
 }
