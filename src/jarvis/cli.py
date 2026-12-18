@@ -210,7 +210,9 @@ def main() -> None:
 
         assert_local_llm(cfg.llm)
     except ConfigError as e:
-        console.print(f"[red]Config error:[/] {e}")
+        from rich.markup import escape
+
+        console.print(f"[red]Config error:[/] {escape(str(e))}")    # the message quotes [sections] and lists
         sys.exit(2)
     from . import persona
 

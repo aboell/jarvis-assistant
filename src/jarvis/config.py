@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
+import re
 import socket
 import tomllib
 from dataclasses import dataclass, field
@@ -146,12 +147,76 @@ def _section(cls, data: dict):
     return cls(**known)
 
 
+_AT = re.compile(r"\s*\(at line (\d+), column (\d+)\)\s*$")
+_BARE_ADDRESS = re.compile(r"""(?<!["'\w.])\d{1,3}(\.\d{1,3}){2,3}(/\d{1,2})?(?!["'\w.])""")
+
+
+def _toml_hint(line: str, msg: str) -> str:
+    """The likely fix for one TOML parse error, in plain words."""
+    value = line.split("=", 1)[1] if "=" in line else line
+    m = _BARE_ADDRESS.search(value.split("#", 1)[0])
+    if m:
+        key = line.split("=", 1)[0].strip() or "host"
+        quoted = '["' + m.group(0) + '"]' if "[" in value else '"' + m.group(0) + '"'
+        return f"Addresses need quotes around them, like this: {key} = {quoted}"
+    if re.search(r'"[^"]*\\', value) and ("\\" in msg or "hex" in msg or "escape" in msg.lower()):
+        return (r"A Windows path in double quotes needs each \ doubled (\\). Or use single quotes: "
+                r"'C:\Users\me\Music'")
+    if msg.startswith(("Unterminated string", "Illegal character")):
+        return "A text value is missing its closing quote."
+    if msg.startswith("Unclosed array"):
+        return ('A list needs commas between items, quotes around each text item and a closing ], '
+                'like this: allow = ["192.168.1.0/24", "10.0.0.0/24"]')
+    if msg.startswith(("Cannot overwrite", "Cannot declare")):
+        return "This setting or [section] appears twice in the file. Keep one and delete the other."
+    if msg.startswith("Invalid value"):
+        return ('Text needs quotes around it, like name = "Jarvis". Numbers and true/false don\'t.')
+    if msg.startswith("Expected '=' after a key"):
+        return 'Each setting is written as name = value. Text that isn\'t a setting needs a # in front.'
+    return "Compare that line with the same setting in config.example.toml."
+
+
+def friendly_toml_error(path: Path, e: Exception) -> str:
+    """A TOML parse error as something a person can act on: the line, where on it, and the likely fix."""
+    raw = str(e)
+    at = _AT.search(raw)
+    msg = _AT.sub("", raw)
+    if not at:
+        return f"{path.name} has a mistake, so Jarvis can't start: {msg}.\nFix it in {path} and start Jarvis again."
+    n, col = int(at.group(1)), int(at.group(2))
+    try:
+        lines = path.read_text(encoding="utf-8-sig", errors="replace").splitlines()
+    except OSError:
+        lines = []
+    line = lines[n - 1] if 0 < n <= len(lines) else ""
+    shown = line.rstrip()
+    if len(shown) > 100:
+        shown = shown[:max(100, col + 10)].rstrip() + " ..."
+    prefix = f"  {n} | "
+    out = [f"{path.name} has a mistake on line {n}, so Jarvis can't start.", ""]
+    if shown:
+        out += [prefix + shown, " " * (len(prefix) + max(col - 1, 0)) + "^", ""]
+    out.append(_toml_hint(line, msg))
+    out += ["", f"Fix that line in {path} (Notepad is fine) and start Jarvis again."]
+    backups = PROJECT_ROOT / "data" / "config_backups"
+    if path.resolve() == DEFAULT_CONFIG.resolve() and any(backups.glob("config-*.toml")):
+        out.append(f"Copies from before each Settings-page save are in {backups}.")
+    out.append(f"(Details: {msg} at line {n}, column {col}.)")
+    return "\n".join(out)
+
+
 def load_config(path: Path | None = None) -> Config:
     path = path or (DEFAULT_CONFIG if DEFAULT_CONFIG.exists() else EXAMPLE_CONFIG)
     if not path.exists():
         raise ConfigError(f"No config file found at {path}")
-    with open(path, "rb") as f:
-        data = tomllib.load(f)
+    try:
+        data = tomllib.loads(path.read_bytes().decode("utf-8-sig"))
+    except UnicodeDecodeError:
+        raise ConfigError(f"{path.name} isn't saved as UTF-8, so Jarvis can't read it.\n\n"
+                          f"Open {path} in Notepad, choose File > Save As, set Encoding to UTF-8, "
+                          "save, and start Jarvis again.") from None
+    except tomllib.TOMLDecodeError as e:
+        raise ConfigError(friendly_toml_error(path, e)) from None
 
     db = data.get("memory", {}).get("db_path", "data/jarvis.db")
     db_path = Path(db)
