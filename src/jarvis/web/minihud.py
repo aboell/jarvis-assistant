@@ -47,6 +47,7 @@ class MiniHud:
         self.snoozed = False
         self._was_focused = False
         self._unfocused_since = time.time()
+        self._drag_from: tuple[int, int] | None = None     # where in the window the dragging press was
         hub.listeners.append(self._event)
 
     def _event(self, ev: dict) -> None:
@@ -254,12 +255,18 @@ class MiniHud:
 
     # ---- dragging (position remembered)
     def _drag_start(self, e) -> None:
-        self._dx, self._dy = e.x_root - self.root.winfo_x(), e.y_root - self.root.winfo_y()
+        self._drag_from = (e.x_root - self.root.winfo_x(), e.y_root - self.root.winfo_y())
 
     def _drag(self, e) -> None:
-        self.root.geometry(f"+{e.x_root - self._dx}+{e.y_root - self._dy}")
+        # a drag can arrive without its press (pressed on a button, or before the window was there): ignore it
+        if self._drag_from:
+            dx, dy = self._drag_from
+            self.root.geometry(f"+{e.x_root - dx}+{e.y_root - dy}")
 
     def _drag_end(self, e) -> None:
+        if not self._drag_from:
+            return
+        self._drag_from = None
         try:
             POS_PATH.parent.mkdir(parents=True, exist_ok=True)
             POS_PATH.write_text(json.dumps({"x": self.root.winfo_x(), "y": self.root.winfo_y()}), encoding="utf-8")

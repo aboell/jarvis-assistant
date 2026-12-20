@@ -980,7 +980,10 @@
   "SHOWN IN EXPLORER": "MOSTRADO EN EL EXPLORADOR",
   "SPREADSHEET": "HOJA DE CÁLCULO",
   "This workbook has no sheets.": "Este libro no tiene hojas.",
-  "DOCUMENT": "DOCUMENTO"
+  "DOCUMENT": "DOCUMENTO",
+  "the mini window (MIC, SPEAK, STOP); × hides it until you're back on the HUD": "la ventanita (MIC, SPEAK, STOP); × la oculta hasta que vuelvas al HUD",
+  "The HUD page, and the small always-on-top mini window that shows while the HUD page isn't in front.": "La página del HUD y la ventanita siempre visible que aparece cuando la página del HUD no está delante.",
+  "open the HUD in its own window with its own taskbar button (false = a browser tab)": "abrir el HUD en su propia ventana con su propio botón en la barra de tareas (false = una pestaña del navegador)"
  },
  "templates": {
   "\"{}\" is already here.": "\"{}\" ya está aquí.",

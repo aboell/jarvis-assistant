@@ -213,6 +213,11 @@ languages = ["en"]
 # What speech recognition hears = what you meant (whole words, any case)
 # "Jane Smyth" = "Jane Smith"
 
+# The HUD page, and the small always-on-top mini window that shows while the HUD page isn't in front.
+[hud]
+app_window = true        # open the HUD in its own window with its own taskbar button (false = a browser tab)
+mini_window = true       # the mini window (MIC, SPEAK, STOP); × hides it until you're back on the HUD
+
 [memory]
 # SQLite file for long-term notes and reminders (relative to the project folder).
 db_path = "data/jarvis.db"

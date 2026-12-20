@@ -357,6 +357,26 @@ def test_mini_window_shows_when_the_hud_is_not_in_front():
     assert not should_show(focused=False, clients=1, snoozed=True)  # hidden by the user
 
 
+def test_mini_window_drag_without_its_press(monkeypatch, tmp_path):
+    from types import SimpleNamespace as NS
+
+    from jarvis.web import minihud
+    from jarvis.web.hub import Hub
+
+    monkeypatch.setattr(minihud, "POS_PATH", tmp_path / "minihud.json")
+    moved = []
+    m = minihud.MiniHud(None, Hub())
+    m.root = NS(winfo_x=lambda: 100, winfo_y=lambda: 50, geometry=moved.append)
+    m._drag(NS(x_root=300, y_root=300))           # motion with no press first: used to raise AttributeError
+    m._drag_end(NS(x_root=300, y_root=300))
+    assert not moved and not (tmp_path / "minihud.json").exists()
+
+    m._drag_start(NS(x_root=110, y_root=60))      # a real drag moves the window and remembers where
+    m._drag(NS(x_root=210, y_root=160))
+    m._drag_end(NS(x_root=210, y_root=160))
+    assert moved == ["+200+150"] and (tmp_path / "minihud.json").exists()
+
+
 def test_stop_answers_a_waiting_question_no_and_calls_the_session():
     import threading
 
